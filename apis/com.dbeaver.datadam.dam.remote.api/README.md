@@ -11,6 +11,10 @@ See [Messaging](MESSAGING.md) for the neutral request/reply and typed RPC contra
 
 The WebSocket handshake sends `DDRemoteDamHandshakeRequest` with `appDeploymentId`, `appInstanceId`, `workspaceId`,
 `clientDamId`, `product`, and `version`, in that constructor order. All six fields are mandatory.
+An optional seventh field, `suggestedName`, proposes an initial display name. The six-argument constructor and
+requests without this field remain supported; null means no suggestion and is omitted from encoded requests.
+When supplied, the name uses the same normalization and 256-Unicode-code-point limit as Account renames;
+blank, non-string, and oversized values are rejected.
 `DDRemoteDamHandshakeResponse` returns the assigned `damSessionId` and `DDRemoteDamSettings`, containing immutable
 `account` and `dam` string maps. The desktop applies this snapshot before registering settings-dependent services
 and registers `service.desktop.DDRemoteDamSettingsService` (`dbeaver.dam.settings`) for subsequent complete snapshots. A missing
@@ -64,6 +68,14 @@ The public Account operations remain:
 Account derives the account from the authenticated user and enforces authorization. Renaming requires `REMOTE_DAM_MANAGE`.
 Names are normalized, limited to 256 Unicode code points, and do not need to be unique. DAMs without a client ID
 cannot be renamed. A lookup can return null until the DAM appears in the Account snapshot.
+
+Registration persistence may apply `suggestedName` only when the stored name is unset or equals the stored
+deployment ID. Other saved names are preserved. Persistence is asynchronous and does not gate the `ready` response.
+After an actual assignment commits, the server sends the registering session a `DDRemoteDamNameChanged` application
+message with `topic: "dam.name"`, `type: "changed"`, and `payload: {"damName": "<assigned name>"}`.
+This notification is sent after `ready`; an unchanged name or a rolled-back assignment produces no notification.
+It confirms the automatic assignment, not an ordinary name lookup. Later manual renames still use Account GraphQL.
+Older servers may ignore the suggestion, and older clients may ignore the notification's unhandled topic.
 
 The shared models remain in this module: `DDRemoteDam`, `DDRemoteDamHistorySession`, `DDRemoteDamTraffic`,
 `DDRemoteDamAccountTraffic`, and `DDRemoteDamTrafficDetails`. `DDRemoteDam` retains its nullable `damName`, shared name
