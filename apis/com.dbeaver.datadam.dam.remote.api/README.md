@@ -109,7 +109,7 @@ validation, and constructor compatibility for unnamed records. These models do n
 or `CLOSED` state. Only `CONNECTED` carries `session()` information; `isReady()` tests readiness.
 `observeState(observer)` delivers the current state and ordered changes without a snapshot/subscription race. Its returned
 subscription closes only that observer. Initial notification can be synchronous; later callbacks run on the notifying
-thread. `addSessionListener` remains transitions-only, calling `onConnected` and `onDisconnected` with session information.
+thread. Consumers derive connection transitions from these ordered state snapshots.
 
 `DDRemoteDamRequestReplyTransport` adapts a scoped channel to `MessagingRequestReplyEndpoint<JsonObject>`:
 

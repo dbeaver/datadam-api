@@ -9,7 +9,8 @@ Export-Package: com.dbeaver.datadam.mcp.api.exception,
  com.dbeaver.datadam.mcp.api.model,
  com.dbeaver.datadam.mcp.api.service.desktop
 Bundle-ActivationPolicy: lazy
-Require-Bundle: org.jkiss.utils
+Require-Bundle: org.jkiss.utils,
+ com.dbeaver.datadam.api.base;visibility:=reexport
 Import-Package: com.google.gson,
  com.google.gson.annotations
 Automatic-Module-Name: com.dbeaver.datadam.mcp.api

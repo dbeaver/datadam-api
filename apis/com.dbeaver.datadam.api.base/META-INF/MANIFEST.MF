@@ -1,0 +1,11 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Vendor: DBeaver Corp
+Bundle-Name: DataDam API Base
+Bundle-SymbolicName: com.dbeaver.datadam.api.base
+Bundle-Version: 0.0.19.qualifier
+Bundle-RequiredExecutionEnvironment: JavaSE-21
+Export-Package: com.dbeaver.datadam.api.base
+Bundle-ActivationPolicy: lazy
+Require-Bundle: org.jkiss.utils
+Automatic-Module-Name: com.dbeaver.datadam.api.base

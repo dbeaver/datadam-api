@@ -10,5 +10,6 @@ Export-Package: com.dbeaver.datadam.share.api.exception,
   com.dbeaver.datadam.share.api.service,
  com.dbeaver.datadam.share.api.utils
 Bundle-ActivationPolicy: lazy
-Require-Bundle: org.jkiss.utils
+Require-Bundle: org.jkiss.utils,
+ com.dbeaver.datadam.api.base;visibility:=reexport
 Automatic-Module-Name: com.dbeaver.datadam.share.api
