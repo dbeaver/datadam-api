@@ -25,10 +25,18 @@ public record DDRemoteDamHandshakeRequest(
     @NotNull String workspaceId,
     @NotNull String clientDamId,
     @NotNull String product,
-    @NotNull String version
+    @NotNull String version,
+    @Nullable String suggestedName
 ) {
     public static final int MAX_WORKSPACE_ID_LENGTH = 256;
     public static final int MAX_CLIENT_DAM_ID_LENGTH = 2048;
+
+    public DDRemoteDamHandshakeRequest(
+        @NotNull String appDeploymentId, @NotNull String appInstanceId, @NotNull String workspaceId,
+        @NotNull String clientDamId, @NotNull String product, @NotNull String version
+    ) {
+        this(appDeploymentId, appInstanceId, workspaceId, clientDamId, product, version, null);
+    }
 
     public DDRemoteDamHandshakeRequest {
         DDRemoteDamMessage.requireText(appDeploymentId, "appDeploymentId");
@@ -43,6 +51,9 @@ public record DDRemoteDamHandshakeRequest(
         }
         DDRemoteDamMessage.requireText(product, "product");
         DDRemoteDamMessage.requireText(version, "version");
+        if (suggestedName != null) {
+            suggestedName = DDRemoteDam.normalizeName(suggestedName);
+        }
     }
 
     public static boolean isValidClientDamId(@Nullable String clientDamId) {
