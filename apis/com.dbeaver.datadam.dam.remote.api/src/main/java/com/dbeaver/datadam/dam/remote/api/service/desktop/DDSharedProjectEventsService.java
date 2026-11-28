@@ -16,11 +16,12 @@
  */
 package com.dbeaver.datadam.dam.remote.api.service.desktop;
 
+import com.dbeaver.datadam.api.base.DDRemoteService;
 import com.dbeaver.datadam.dam.remote.api.exception.DDRemoteDamException;
 import com.dbeaver.datadam.dam.remote.api.model.DDSharedProjectEvent;
 import org.jkiss.code.NotNull;
 
-public interface DDSharedProjectEventsService {
+public interface DDSharedProjectEventsService extends DDRemoteService {
     String SERVICE_ID = "dbeaver.dam.shared-project-events";
 
     void projectChanged(@NotNull DDSharedProjectEvent event) throws DDRemoteDamException;

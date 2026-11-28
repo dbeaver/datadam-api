@@ -11,6 +11,10 @@ See [Messaging](MESSAGING.md) for the neutral request/reply and typed RPC contra
 
 The WebSocket handshake sends `DDRemoteDamHandshakeRequest` with `appDeploymentId`, `appInstanceId`, `workspaceId`,
 `clientDamId`, `product`, and `version`, in that constructor order. All six fields are mandatory.
+An optional seventh field, `suggestedName`, proposes an initial display name. The six-argument constructor and
+requests without this field remain supported; null means no suggestion and is omitted from encoded requests.
+When supplied, the name uses the same normalization and 256-Unicode-code-point limit as Account renames;
+blank, non-string, and oversized values are rejected.
 `DDRemoteDamHandshakeResponse` returns the assigned `damSessionId` and `DDRemoteDamSettings`, containing immutable
 `account` and `dam` string maps. The desktop applies this snapshot before registering settings-dependent services
 and registers `service.desktop.DDRemoteDamSettingsService` (`dbeaver.dam.settings`) for subsequent complete snapshots. A missing
@@ -65,6 +69,11 @@ Account derives the account from the authenticated user and enforces authorizati
 Names are normalized, limited to 256 Unicode code points, and do not need to be unique. DAMs without a client ID
 cannot be renamed. A lookup can return null until the DAM appears in the Account snapshot.
 
+Registration persistence may apply `suggestedName` only when the stored name is unset or equals the stored
+deployment ID. Other saved names are preserved. Persistence is asynchronous and does not gate the `ready` response.
+Initial naming is part of registration and does not send a separate notification or require a follow-up request.
+Later manual renames still use Account GraphQL. Servers without registration naming support may ignore the suggestion.
+
 The shared models remain in this module: `DDRemoteDam`, `DDRemoteDamHistorySession`, `DDRemoteDamTraffic`,
 `DDRemoteDamAccountTraffic`, and `DDRemoteDamTrafficDetails`. `DDRemoteDam` retains its nullable `damName`, shared name
 validation, and constructor compatibility for unnamed records. These models do not imply a relay RPC contract.
@@ -100,7 +109,7 @@ validation, and constructor compatibility for unnamed records. These models do n
 or `CLOSED` state. Only `CONNECTED` carries `session()` information; `isReady()` tests readiness.
 `observeState(observer)` delivers the current state and ordered changes without a snapshot/subscription race. Its returned
 subscription closes only that observer. Initial notification can be synchronous; later callbacks run on the notifying
-thread. `addSessionListener` remains transitions-only, calling `onConnected` and `onDisconnected` with session information.
+thread. Consumers derive connection transitions from these ordered state snapshots.
 
 `DDRemoteDamRequestReplyTransport` adapts a scoped channel to `MessagingRequestReplyEndpoint<JsonObject>`:
 

@@ -16,6 +16,7 @@
  */
 package com.dbeaver.datadam.share.api.service;
 
+import com.dbeaver.datadam.api.base.DDRemoteService;
 import com.dbeaver.datadam.share.api.exception.DDShareException;
 import com.dbeaver.datadam.share.api.model.DDSharedProject;
 import com.dbeaver.datadam.share.api.model.DDSharedProjectConfiguration;
@@ -31,7 +32,7 @@ import java.util.UUID;
 /**
  * Contract for storing and syncing DBeaver projects shared between machines/users.
  */
-public interface DDSharedProjectService {
+public interface DDSharedProjectService extends DDRemoteService {
 
     @NotNull
     List<DDSharedProject> listProjects() throws DDShareException;

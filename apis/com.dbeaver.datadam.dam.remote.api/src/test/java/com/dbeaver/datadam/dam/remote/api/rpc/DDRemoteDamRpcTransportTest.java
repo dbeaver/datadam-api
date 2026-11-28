@@ -24,7 +24,6 @@ import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannel;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannelState;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannelStatus;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamMessageListener;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamSessionListener;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamSubscription;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyEndpoint;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyException;
@@ -1636,12 +1635,6 @@ class DDRemoteDamRpcTransportTest {
             TopicSubscription subscription = new TopicSubscription(topic, listener);
             subscriptions.add(subscription);
             return () -> subscription.active = false;
-        }
-
-        @Override
-        @NotNull
-        public DDRemoteDamSubscription addSessionListener(@NotNull DDRemoteDamSessionListener listener) {
-            throw new UnsupportedOperationException();
         }
 
         private void deliver(@NotNull DDRemoteDamMessage message) {

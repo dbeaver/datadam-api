@@ -16,6 +16,7 @@
  */
 package com.dbeaver.datadam.mcp.api.service.desktop;
 
+import com.dbeaver.datadam.api.base.DDRemoteService;
 import com.dbeaver.datadam.mcp.api.exception.DDMcpFunctionException;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionCall;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionDescriptor;
@@ -27,7 +28,7 @@ import java.util.List;
 /**
  * Remotely available MCP functions of one authenticated desktop.
  */
-public interface DDMcpFunctionService {
+public interface DDMcpFunctionService extends DDRemoteService {
     String SERVICE_ID = "dbeaver.mcp.functions";
 
     @NotNull

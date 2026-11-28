@@ -14,14 +14,18 @@
  * is strictly forbidden unless prior written permission is obtained
  * from DBeaver Corp.
  */
-package com.dbeaver.datadam.dam.remote.api.transport;
+package com.dbeaver.datadam.api.base;
 
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionInfo;
 import org.jkiss.code.NotNull;
+import org.jkiss.dbeaver.DBException;
 
-/** Receives physical session lifecycle notifications. */
-public interface DDRemoteDamSessionListener {
-    void onConnected(@NotNull DDRemoteDamSessionInfo session);
+/** Base checked exception for DataDam remote services. */
+public class DDExceptionRemote extends DBException {
+    public DDExceptionRemote(@NotNull String message) {
+        super(message);
+    }
 
-    void onDisconnected(@NotNull DDRemoteDamSessionInfo session);
+    public DDExceptionRemote(@NotNull String message, @NotNull Throwable cause) {
+        super(message, cause);
+    }
 }

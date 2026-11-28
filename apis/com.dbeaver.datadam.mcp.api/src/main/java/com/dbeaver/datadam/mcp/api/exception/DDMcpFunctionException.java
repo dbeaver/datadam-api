@@ -16,10 +16,11 @@
  */
 package com.dbeaver.datadam.mcp.api.exception;
 
+import com.dbeaver.datadam.api.base.DDExceptionRemote;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionErrorCode;
 import org.jkiss.code.NotNull;
 
-public class DDMcpFunctionException extends Exception {
+public class DDMcpFunctionException extends DDExceptionRemote {
     private final DDMcpFunctionErrorCode code;
 
     public DDMcpFunctionException(@NotNull DDMcpFunctionErrorCode code, @NotNull String message) {
