@@ -20,7 +20,6 @@ import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamAuthenticationRequest
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeRequest;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeResponse;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamNameChanged;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -53,17 +52,6 @@ class DDRemoteDamProtocolTest {
         JsonObject invalid = JsonParser.parseString(encoded).getAsJsonObject();
         invalid.getAsJsonObject("payload").addProperty("suggestedName", true);
         assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeRequest(invalid.toString()));
-    }
-
-    @Test
-    void nameChangesAreValidatedApplicationNotifications() {
-        var change = new DDRemoteDamNameChanged("DBeaver: workstation");
-        assertEquals(change, DDRemoteDamNameChanged.fromMessage(
-            DDRemoteDamProtocol.decode(DDRemoteDamProtocol.encode(change.toMessage()))));
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamNameChanged.fromMessage(
-            new DDRemoteDamMessage(DDRemoteDamNameChanged.TOPIC, DDRemoteDamNameChanged.TYPE_CHANGED, Map.of("damName", true))));
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamNameChanged.fromMessage(
-            new DDRemoteDamMessage("other", DDRemoteDamNameChanged.TYPE_CHANGED, Map.of("damName", "Desktop"))));
     }
 
     @Test

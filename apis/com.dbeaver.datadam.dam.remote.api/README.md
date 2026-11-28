@@ -71,11 +71,8 @@ cannot be renamed. A lookup can return null until the DAM appears in the Account
 
 Registration persistence may apply `suggestedName` only when the stored name is unset or equals the stored
 deployment ID. Other saved names are preserved. Persistence is asynchronous and does not gate the `ready` response.
-After an actual assignment commits, the server sends the registering session a `DDRemoteDamNameChanged` application
-message with `topic: "dam.name"`, `type: "changed"`, and `payload: {"damName": "<assigned name>"}`.
-This notification is sent after `ready`; an unchanged name or a rolled-back assignment produces no notification.
-It confirms the automatic assignment, not an ordinary name lookup. Later manual renames still use Account GraphQL.
-Older servers may ignore the suggestion, and older clients may ignore the notification's unhandled topic.
+Initial naming is part of registration and does not send a separate notification or require a follow-up request.
+Later manual renames still use Account GraphQL. Servers without registration naming support may ignore the suggestion.
 
 The shared models remain in this module: `DDRemoteDam`, `DDRemoteDamHistorySession`, `DDRemoteDamTraffic`,
 `DDRemoteDamAccountTraffic`, and `DDRemoteDamTrafficDetails`. `DDRemoteDam` retains its nullable `damName`, shared name
