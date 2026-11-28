@@ -37,9 +37,6 @@ public interface DDRemoteDamChannel extends AutoCloseable {
     @NotNull
     DDRemoteDamSubscription subscribe(@NotNull String topic, @NotNull DDRemoteDamMessageListener listener);
 
-    @NotNull
-    DDRemoteDamSubscription addSessionListener(@NotNull DDRemoteDamSessionListener listener);
-
     @Override
     void close();
 }

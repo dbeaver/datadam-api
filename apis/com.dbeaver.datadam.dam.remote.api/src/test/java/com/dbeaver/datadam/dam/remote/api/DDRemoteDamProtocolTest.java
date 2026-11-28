@@ -16,11 +16,17 @@
  */
 package com.dbeaver.datadam.dam.remote.api;
 
+import com.dbeaver.datadam.api.base.DDExceptionRemote;
+import com.dbeaver.datadam.api.base.DDRemoteService;
+import com.dbeaver.datadam.dam.remote.api.exception.DDRemoteDamException;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamAuthenticationRequest;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeRequest;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeResponse;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
+import com.dbeaver.datadam.dam.remote.api.service.desktop.DDRemoteDamSettingsService;
+import com.dbeaver.datadam.dam.remote.api.service.desktop.DDSharedProjectEventsService;
+import com.dbeaver.datadam.dam.remote.api.service.web.DDGatewayKeyService;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
@@ -31,10 +37,45 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DDRemoteDamProtocolTest {
+    @Test
+    void remoteContractsShareServiceAndExceptionBaseTypes() {
+        DDRemoteService settings = (DDRemoteDamSettingsService) value -> { };
+        DDRemoteService events = (DDSharedProjectEventsService) value -> { };
+        assertInstanceOf(DDRemoteDamSettingsService.class, settings);
+        assertInstanceOf(DDSharedProjectEventsService.class, events);
+        assertTrue(DDRemoteService.class.isAssignableFrom(DDGatewayKeyService.class));
+
+        var cause = new IllegalArgumentException("Invalid request");
+        DDExceptionRemote exception = new DDRemoteDamException("Remote operation failed", cause);
+        assertEquals("Remote operation failed", exception.getMessage());
+        assertSame(cause, exception.getCause());
+    }
+
+    @Test
+    void registrationCarriesAnOptionalValidatedNameWithoutChangingLegacyRequests() {
+        var hello = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "client", "DBeaver", "1",
+            "  DBeaver: workstation  ");
+        assertEquals("DBeaver: workstation", hello.suggestedName());
+        assertEquals(hello, DDRemoteDamProtocol.decodeHandshakeRequest(DDRemoteDamProtocol.encodeHandshakeRequest(hello)));
+        var legacy = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "client", "DBeaver", "1");
+        String encoded = DDRemoteDamProtocol.encodeHandshakeRequest(legacy);
+        assertFalse(encoded.contains("suggestedName"));
+        assertEquals(legacy, DDRemoteDamProtocol.decodeHandshakeRequest(encoded));
+        for (String name : List.of(" ", "invalid\nname", "a".repeat(257))) {
+            assertThrows(IllegalArgumentException.class,
+                () -> new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "client", "DBeaver", "1", name));
+        }
+        JsonObject invalid = JsonParser.parseString(encoded).getAsJsonObject();
+        invalid.getAsJsonObject("payload").addProperty("suggestedName", true);
+        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeRequest(invalid.toString()));
+    }
+
     @Test
     void decodesSessionRequestsIntoTypedRecords() {
         assertEquals(new DDRemoteDamAuthenticationRequest("renewed-token"),

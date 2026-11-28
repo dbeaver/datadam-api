@@ -16,10 +16,10 @@
  */
 package com.dbeaver.datadam.dam.remote.api.exception;
 
+import com.dbeaver.datadam.api.base.DDExceptionRemote;
 import org.jkiss.code.NotNull;
-import org.jkiss.dbeaver.DBException;
 
-public class DDRemoteDamException extends DBException {
+public class DDRemoteDamException extends DDExceptionRemote {
     public DDRemoteDamException(@NotNull String message) {
         super(message);
     }

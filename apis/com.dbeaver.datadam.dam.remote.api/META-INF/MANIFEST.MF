@@ -17,5 +17,6 @@ Export-Package: com.dbeaver.datadam.dam.remote.api,
  com.dbeaver.messaging.rpc
 Bundle-ActivationPolicy: lazy
 Require-Bundle: org.jkiss.utils,
+ com.dbeaver.datadam.api.base;visibility:=reexport,
  com.google.gson
 Automatic-Module-Name: com.dbeaver.datadam.dam.remote.api

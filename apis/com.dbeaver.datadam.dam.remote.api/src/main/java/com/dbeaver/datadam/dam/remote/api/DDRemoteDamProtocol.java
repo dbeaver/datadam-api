@@ -55,6 +55,7 @@ public final class DDRemoteDamProtocol {
     private static final String FIELD_CLIENT_DAM_ID = "clientDamId";
     private static final String FIELD_PRODUCT = "product";
     private static final String FIELD_VERSION = "version";
+    private static final String FIELD_SUGGESTED_NAME = "suggestedName";
     private static final String FIELD_DAM_SESSION_ID = "damSessionId";
 
     private DDRemoteDamProtocol() {
@@ -126,6 +127,9 @@ public final class DDRemoteDamProtocol {
         payload.addProperty(FIELD_CLIENT_DAM_ID, hello.clientDamId());
         payload.addProperty(FIELD_PRODUCT, hello.product());
         payload.addProperty(FIELD_VERSION, hello.version());
+        if (hello.suggestedName() != null) {
+            payload.addProperty(FIELD_SUGGESTED_NAME, hello.suggestedName());
+        }
         return envelope(TYPE_HANDSHAKE_REQUEST, payload).toString();
     }
 
@@ -138,7 +142,9 @@ public final class DDRemoteDamProtocol {
             readString(payload, FIELD_WORKSPACE_ID),
             readString(payload, FIELD_CLIENT_DAM_ID),
             readString(payload, FIELD_PRODUCT),
-            readString(payload, FIELD_VERSION)
+            readString(payload, FIELD_VERSION),
+            payload.has(FIELD_SUGGESTED_NAME) && !payload.get(FIELD_SUGGESTED_NAME).isJsonNull()
+                ? readString(payload, FIELD_SUGGESTED_NAME) : null
         );
     }
 

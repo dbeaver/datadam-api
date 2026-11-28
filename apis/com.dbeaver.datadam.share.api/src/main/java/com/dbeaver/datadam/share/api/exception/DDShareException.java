@@ -16,13 +16,16 @@
  */
 package com.dbeaver.datadam.share.api.exception;
 
-public class DDShareException extends Exception {
+import com.dbeaver.datadam.api.base.DDExceptionRemote;
+import org.jkiss.code.NotNull;
 
-    public DDShareException(String message) {
+public class DDShareException extends DDExceptionRemote {
+
+    public DDShareException(@NotNull String message) {
         super(message);
     }
 
-    public DDShareException(String message, Throwable cause) {
+    public DDShareException(@NotNull String message, @NotNull Throwable cause) {
         super(message, cause);
     }
 }

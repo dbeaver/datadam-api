@@ -16,14 +16,19 @@
  */
 package com.dbeaver.datadam.mcp.api;
 
+import com.dbeaver.datadam.api.base.DDExceptionRemote;
+import com.dbeaver.datadam.api.base.DDRemoteService;
+import com.dbeaver.datadam.mcp.api.exception.DDMcpFunctionException;
 import com.dbeaver.datadam.mcp.api.model.DDMcpDatasource;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionCall;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionDescriptor;
+import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionErrorCode;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionParameter;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListDatasourcesResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListProjectsResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpProject;
+import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpFunctionService;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParser;
@@ -39,6 +44,15 @@ import java.util.List;
 import java.util.Map;
 
 class DDMcpFunctionContractTest {
+    @Test
+    void remoteContractsShareServiceAndExceptionBaseTypes() {
+        Assertions.assertTrue(DDRemoteService.class.isAssignableFrom(DDMcpFunctionService.class));
+        DDMcpFunctionErrorCode code = DDMcpFunctionErrorCode.INVALID_ARGUMENTS;
+        DDExceptionRemote exception = new DDMcpFunctionException(code, "Function failed");
+        Assertions.assertEquals("Function failed", exception.getMessage());
+        Assertions.assertEquals(code, ((DDMcpFunctionException) exception).getCode());
+    }
+
     private final Gson gson = new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
 
     @Test

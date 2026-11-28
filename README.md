@@ -18,6 +18,12 @@ Place new service contracts implemented by desktop in a `service.desktop` packag
 web server in a `service.web` package. The package names describe the implementation side, not the caller.
 Give services on opposite sides distinct IDs.
 
+## Shared API base
+
+`com.dbeaver.datadam.api.base` contains `DDRemoteService`, the common interface for DataDam services called over
+WebSockets, and `DDExceptionRemote`, their common checked exception extending `DBException`.
+Remote DAM, MCP function, and shared-project service contracts share these base types.
+
 ## Remote DAM API
 
 [`apis/com.dbeaver.datadam.dam.remote.api`](apis/com.dbeaver.datadam.dam.remote.api/README.md) contains the Remote DAM
