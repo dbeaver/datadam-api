@@ -14,11 +14,21 @@
  * is strictly forbidden unless prior written permission is obtained
  * from DBeaver Corp.
  */
-package com.dbeaver.datadam.dam.remote.api.model;
+package com.dbeaver.datadam.dam.remote.api.service.web;
 
+import com.dbeaver.datadam.api.base.DDRemoteService;
+import com.dbeaver.datadam.dam.remote.api.exception.DDRemoteDamException;
+import com.dbeaver.datadam.dam.remote.api.model.DDAccountInfo;
 import org.jkiss.code.NotNull;
 
-import java.util.UUID;
+import java.util.List;
 
-public record DDDesktopAccountInfo(@NotNull UUID accountId, @NotNull String accountName) {
+public interface DDAccountService extends DDRemoteService {
+    String SERVICE_ID = "datadam.account";
+
+    @NotNull
+    DDAccountInfo getAccountInfo() throws DDRemoteDamException;
+
+    @NotNull
+    List<String> getPermissions() throws DDRemoteDamException;
 }

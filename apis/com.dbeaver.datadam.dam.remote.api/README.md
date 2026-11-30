@@ -16,8 +16,9 @@ requests without this field remain supported; null means no suggestion and is om
 When supplied, the name uses the same normalization and 256-Unicode-code-point limit as Account renames;
 blank, non-string, and oversized values are rejected.
 `DDRemoteDamHandshakeResponse` returns the assigned `damSessionId` and `DDRemoteDamSettings`, containing immutable
-`account` and `dam` string maps. The desktop applies this snapshot before registering settings-dependent services
-and registers `service.desktop.DDRemoteDamSettingsService` (`dbeaver.dam.settings`) for subsequent complete snapshots. A missing
+`account` and `dam` string maps. Its required `accountId` is verified by the server.
+The desktop applies the settings snapshot before registering settings-dependent services and registers
+`service.desktop.DDRemoteDamSettingsService` (`dbeaver.dam.settings`) for subsequent complete snapshots. A missing
 settings field from an older broker produces empty maps; MCP remains disabled until explicitly enabled for the DAM.
 Setting keys are declared in `DDRemoteDamSettingKeys`. Settings reads and writes use Account GraphQL.
 Wire control types remain
@@ -47,8 +48,9 @@ and changes when Desktop restarts. `damSessionId` identifies one WebSocket trans
 Reconnects supersede the previous connection for the same account, client DAM identity and application instance.
 Different application instances can have independent connections to the same DAM.
 
-`DDRemoteDamSessionInfo` contains `appDeploymentId`, `appInstanceId`, `damSessionId`, and the handshake settings snapshot.
-Transport identity uses only the three session identifiers; updated settings do not replace a physical session.
+`DDRemoteDamSessionInfo` contains the verified `accountId`, `appDeploymentId`, `appInstanceId`, `damSessionId`,
+and the handshake settings snapshot. Transport identity includes the account and the three session identifiers;
+updated settings do not replace a physical session.
 `DDRemoteDamSession` adds `product` and `version` for registry presentation. All fields are nonblank strings.
 Concurrent sessions may share deployment and instance IDs when their account or client DAM identity differs; consumers
 must use `damSessionId` to distinguish transport sessions. Deployment ID, product, and version are peer-supplied metadata, not

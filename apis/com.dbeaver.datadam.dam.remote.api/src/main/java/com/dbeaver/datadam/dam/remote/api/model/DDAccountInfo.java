@@ -17,18 +17,8 @@
 package com.dbeaver.datadam.dam.remote.api.model;
 
 import org.jkiss.code.NotNull;
-import org.jkiss.code.Nullable;
 
 import java.util.UUID;
 
-/** Encrypted recovery data; plaintext keys must never be returned by this contract. */
-public record DDDesktopCryptoState(
-    @NotNull UUID accountId,
-    boolean cryptoConfigured,
-    @Nullable String encryptedBundle,
-    @Nullable Long generation,
-    @Nullable String salt,
-    @Nullable Integer iterations,
-    @Nullable UUID apiKeyId
-) {
+public record DDAccountInfo(@NotNull UUID accountId, @NotNull String accountName) {
 }

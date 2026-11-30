@@ -18,11 +18,8 @@ package com.dbeaver.datadam.dam.remote.api.rpc;
 
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionInfo;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannel;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannelState;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannelStatus;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamMessageListener;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamSubscription;
+import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
+import com.dbeaver.datadam.dam.remote.api.transport.*;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyOptions;
 import com.dbeaver.messaging.rpc.MessagingRpcCodec;
 import com.dbeaver.messaging.rpc.MessagingRpcEndpoint;
@@ -39,6 +36,7 @@ import java.lang.reflect.Type;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -46,7 +44,8 @@ import java.util.function.Consumer;
 
 @Timeout(10)
 class DDRemoteDamRpcTopicsIntegrationTest {
-    private static final DDRemoteDamSessionInfo SESSION = new DDRemoteDamSessionInfo("remoteDam", "run", "physical-session");
+    private static final DDRemoteDamSessionInfo SESSION = new DDRemoteDamSessionInfo("remoteDam", "run", "physical-session",
+        DDRemoteDamSettings.EMPTY, UUID.fromString("11111111-1111-1111-1111-111111111111"));
     private static final MessagingRequestReplyOptions OPTIONS = new MessagingRequestReplyOptions(Duration.ofSeconds(2), 16, 8);
 
     @Test

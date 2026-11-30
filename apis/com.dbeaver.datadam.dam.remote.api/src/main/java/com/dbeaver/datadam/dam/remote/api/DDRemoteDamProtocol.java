@@ -16,26 +16,15 @@
  */
 package com.dbeaver.datadam.dam.remote.api;
 
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamAuthenticationRequest;
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeRequest;
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeResponse;
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamPayload;
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionRequest;
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
-import com.google.gson.JsonParser;
-import com.google.gson.ToNumberPolicy;
+import com.dbeaver.datadam.dam.remote.api.model.*;
+import com.google.gson.*;
 import com.google.gson.reflect.TypeToken;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 public final class DDRemoteDamProtocol {
     private static final Gson GSON = new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
@@ -57,6 +46,7 @@ public final class DDRemoteDamProtocol {
     private static final String FIELD_VERSION = "version";
     private static final String FIELD_SUGGESTED_NAME = "suggestedName";
     private static final String FIELD_DAM_SESSION_ID = "damSessionId";
+    private static final String FIELD_ACCOUNT_ID = "accountId";
 
     private DDRemoteDamProtocol() {
     }
@@ -152,6 +142,7 @@ public final class DDRemoteDamProtocol {
     public static String encodeHandshakeResponse(@NotNull DDRemoteDamHandshakeResponse ready) {
         JsonObject payload = new JsonObject();
         payload.addProperty(FIELD_DAM_SESSION_ID, ready.damSessionId());
+        payload.addProperty(FIELD_ACCOUNT_ID, ready.accountId().toString());
         payload.add("settings", new Gson().toJsonTree(ready.settings()));
         if (ready.authenticationRefresh()) {
             payload.addProperty("authenticationRefresh", true);
@@ -176,8 +167,9 @@ public final class DDRemoteDamProtocol {
             && (!authenticationRefresh.isJsonPrimitive() || !authenticationRefresh.getAsJsonPrimitive().isBoolean())) {
             throw new IllegalArgumentException("Expected an authenticationRefresh boolean");
         }
+        UUID accountId = UUID.fromString(readString(payload, FIELD_ACCOUNT_ID));
         return new DDRemoteDamHandshakeResponse(readString(payload, FIELD_DAM_SESSION_ID), settings,
-            authenticationRefresh != null && authenticationRefresh.getAsBoolean());
+            authenticationRefresh != null && authenticationRefresh.getAsBoolean(), accountId);
     }
 
     @NotNull

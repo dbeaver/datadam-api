@@ -19,18 +19,19 @@ package com.dbeaver.datadam.dam.remote.api.model;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.util.Objects;
+import java.util.UUID;
+
 public record DDRemoteDamSessionInfo(
     @NotNull String appDeploymentId,
     @NotNull String appInstanceId,
     @NotNull String damSessionId,
-    @NotNull DDRemoteDamSettings settings
+    @NotNull DDRemoteDamSettings settings,
+    @NotNull UUID accountId
 ) {
-    public DDRemoteDamSessionInfo(@NotNull String appDeploymentId, @NotNull String appInstanceId, @NotNull String damSessionId) {
-        this(appDeploymentId, appInstanceId, damSessionId, DDRemoteDamSettings.EMPTY);
-    }
-
     public DDRemoteDamSessionInfo {
-        java.util.Objects.requireNonNull(settings);
+        Objects.requireNonNull(settings);
+        Objects.requireNonNull(accountId);
         DDRemoteDamMessage.requireText(appDeploymentId, "appDeploymentId");
         DDRemoteDamMessage.requireText(appInstanceId, "appInstanceId");
         DDRemoteDamMessage.requireText(damSessionId, "damSessionId");
@@ -38,6 +39,7 @@ public record DDRemoteDamSessionInfo(
 
     public boolean isSameSession(@Nullable DDRemoteDamSessionInfo other) {
         return other != null && appDeploymentId.equals(other.appDeploymentId)
-            && appInstanceId.equals(other.appInstanceId) && damSessionId.equals(other.damSessionId);
+            && appInstanceId.equals(other.appInstanceId) && damSessionId.equals(other.damSessionId)
+            && accountId.equals(other.accountId);
     }
 }
