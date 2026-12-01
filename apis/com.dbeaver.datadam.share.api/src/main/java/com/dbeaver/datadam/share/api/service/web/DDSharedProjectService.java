@@ -62,7 +62,7 @@ public interface DDSharedProjectService extends DDRemoteService {
     DDSharedProjectRevision getCurrentProjectRevision(@NotNull UUID projectId) throws DDShareException;
 
     /**
-     * Pushes project content if {@code lastKnownRevision} matches the current server revision.
+     * Pushes project content if {@code lastKnownConfigurationFingerprint} matches the current server revision's fingerprint.
      * The comparison and update are performed atomically.
      *
      * @param projectContent content with its client-calculated configuration fingerprint

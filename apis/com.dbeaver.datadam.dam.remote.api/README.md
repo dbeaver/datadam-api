@@ -195,6 +195,10 @@ Causes and suppressed exceptions are formatted remotely; no `Throwable` is seria
 Each argument and response can be any JSON value, while the outer topic message remains an object. Existing correlation,
 source validation, and authentication still apply. Malformed envelopes are ignored without exposing raw contents.
 
+Desktop and Remote DAM currently limit each complete UTF-8 WebSocket message to 4 MiB, including the RPC envelope,
+JSON, and Base64-encoded project ciphertext. This is not a 4 MiB raw-file limit: Base64 and framing reduce the
+available space for file contents. Larger transfers need transparent transport chunking, which is not yet implemented.
+
 Framing, snapshot copying, and outstanding sends are bounded to 128 operations without a waiting queue. Cancellation does
 not release a send slot until its underlying operation finishes. Business contracts use ordinary synchronous methods;
 `void` waits for completion. Failures become unchecked `MessagingRpcException`; remote handler/codec failures preserve
