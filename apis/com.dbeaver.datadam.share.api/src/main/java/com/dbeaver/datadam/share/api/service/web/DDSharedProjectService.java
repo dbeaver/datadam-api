@@ -14,7 +14,7 @@
  * is strictly forbidden unless prior written permission is obtained
  * from DBeaver Corp.
  */
-package com.dbeaver.datadam.share.api.service;
+package com.dbeaver.datadam.share.api.service.web;
 
 import com.dbeaver.datadam.api.base.DDRemoteService;
 import com.dbeaver.datadam.share.api.exception.DDShareException;
@@ -33,12 +33,14 @@ import java.util.UUID;
  * Contract for storing and syncing DBeaver projects shared between machines/users.
  */
 public interface DDSharedProjectService extends DDRemoteService {
+    String SERVICE_ID = "datadam.storage.shared-projects";
 
     @NotNull
     List<DDSharedProject> listProjects() throws DDShareException;
 
     @NotNull
     DDSharedProject createProject(
+        @NotNull UUID apiKeyId,
         @NotNull UUID projectId,
         @NotNull String name,
         @Nullable String description
@@ -68,6 +70,7 @@ public interface DDSharedProjectService extends DDRemoteService {
      */
     @NotNull
     DDSharedProjectRevision pushProjectConfiguration(
+        @NotNull UUID apiKeyId,
         @NotNull UUID projectId,
         @NotNull DDSharedProjectConfiguration projectContent,
         @NotNull String lastKnownConfigurationFingerprint

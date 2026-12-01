@@ -23,8 +23,6 @@ import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import java.util.UUID;
-
 public interface DDDamService extends DDRemoteService {
     String SERVICE_ID = "datadam.account.dams";
 
@@ -36,6 +34,6 @@ public interface DDDamService extends DDRemoteService {
 
     @NotNull
     DDRemoteDamSettings setDamSetting(
-        @NotNull String clientDamId, @NotNull String key, @NotNull String value, @NotNull UUID expectedAccountId
+        @NotNull String clientDamId, @NotNull String key, @NotNull String value
     ) throws DDRemoteDamException;
 }

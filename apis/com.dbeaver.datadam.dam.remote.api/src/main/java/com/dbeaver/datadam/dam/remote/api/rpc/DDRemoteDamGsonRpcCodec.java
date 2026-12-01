@@ -18,18 +18,63 @@ package com.dbeaver.datadam.dam.remote.api.rpc;
 
 import com.dbeaver.messaging.rpc.MessagingRpcCodec;
 import com.google.gson.Gson;
+import com.google.gson.JsonParseException;
 import com.google.gson.ToNumberPolicy;
+import com.google.gson.TypeAdapter;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonWriter;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.io.IOException;
 import java.lang.reflect.Type;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.format.DateTimeParseException;
 import java.util.Objects;
 
 public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> {
+    private static final TypeAdapter<LocalDateTime> LOCAL_DATE_TIME = new TypeAdapter<LocalDateTime>() {
+        @Override
+        public void write(@NotNull JsonWriter out, @NotNull LocalDateTime value) throws IOException {
+            out.value(value.toString());
+        }
+
+        @Override
+        @NotNull
+        public LocalDateTime read(@NotNull JsonReader in) throws IOException {
+            try {
+                return LocalDateTime.parse(in.nextString());
+            } catch (DateTimeParseException e) {
+                throw new JsonParseException("Invalid RPC date", e);
+            }
+        }
+    }.nullSafe();
+
+    private static final TypeAdapter<OffsetDateTime> OFFSET_DATE_TIME = new TypeAdapter<OffsetDateTime>() {
+        @Override
+        public void write(@NotNull JsonWriter out, @NotNull OffsetDateTime value) throws IOException {
+            out.value(value.toString());
+        }
+
+        @Override
+        @NotNull
+        public OffsetDateTime read(@NotNull JsonReader in) throws IOException {
+            try {
+                return OffsetDateTime.parse(in.nextString());
+            } catch (DateTimeParseException e) {
+                throw new JsonParseException("Invalid RPC date", e);
+            }
+        }
+    }.nullSafe();
+
     private final Gson gson;
 
     public DDRemoteDamGsonRpcCodec(@NotNull Gson gson) {
-        this.gson = Objects.requireNonNull(gson).newBuilder().serializeNulls()
+        this.gson = Objects.requireNonNull(gson).newBuilder()
+            .registerTypeAdapter(LocalDateTime.class, LOCAL_DATE_TIME)
+            .registerTypeAdapter(OffsetDateTime.class, OFFSET_DATE_TIME)
+            .serializeNulls()
             .setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
     }
 

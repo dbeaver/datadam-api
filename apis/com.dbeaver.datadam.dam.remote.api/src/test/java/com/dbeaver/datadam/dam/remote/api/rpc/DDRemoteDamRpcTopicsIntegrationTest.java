@@ -16,10 +16,12 @@
  */
 package com.dbeaver.datadam.dam.remote.api.rpc;
 
+import com.dbeaver.datadam.dam.remote.api.model.DDConnectedRemoteDam;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionInfo;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
 import com.dbeaver.datadam.dam.remote.api.transport.*;
+import com.dbeaver.datadam.share.api.model.DDSharedProjectRevision;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyOptions;
 import com.dbeaver.messaging.rpc.MessagingRpcCodec;
 import com.dbeaver.messaging.rpc.MessagingRpcEndpoint;
@@ -34,6 +36,8 @@ import org.junit.jupiter.api.Timeout;
 
 import java.lang.reflect.Type;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -60,6 +64,14 @@ class DDRemoteDamRpcTopicsIntegrationTest {
         firstBackend.forward = remoteDam::receive;
         secondBackend.forward = remoteDam::receive;
         var codec = new DDRemoteDamGsonRpcCodec(new Gson());
+        OffsetDateTime now = OffsetDateTime.parse("2026-01-01T10:00:00Z");
+        var dam = new DDConnectedRemoteDam("dam", "deployment", "instance", "workspace", null, true, 1,
+            List.of(new DDConnectedRemoteDam.Application("Desktop", "1.0")), now, now, null, "client", List.of(), "Desktop");
+        Assertions.assertEquals(dam, codec.decode(codec.encode(dam, DDConnectedRemoteDam.class), DDConnectedRemoteDam.class));
+        var revision = new DDSharedProjectRevision(UUID.randomUUID(), UUID.randomUUID(),
+            LocalDateTime.parse("2026-01-01T10:00:00"), "fingerprint");
+        Assertions.assertEquals(revision,
+            codec.decode(codec.encode(revision, DDSharedProjectRevision.class), DDSharedProjectRevision.class));
         String firstTopic = "hello.files.v2";
         String secondTopic = "developer..chosen-topic";
         var serviceCodec = new PrefixCodec("response:", "argument:");
