@@ -39,8 +39,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTransport<MessagingRpcMessage<Object>> {
+    private static final Logger log = Logger.getLogger(DDRemoteDamRpcTransport.class.getName());
     private static final String PROTOCOL = "dbeaver.rpc.v2";
     private static final String FIELD_PROTOCOL = "protocol";
     private static final String FIELD_TYPE = "type";
@@ -54,6 +57,7 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
     private static final int MAX_PENDING_SENDS = 128;
     private final Semaphore sendBudget = new Semaphore(MAX_PENDING_SENDS);
     private final MessagingRequestReplyTransport<Map<String, Object>> delegate;
+    private final String topic;
     @Nullable
     private final Executor requestExecutor;
 
@@ -65,8 +69,17 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
         @NotNull MessagingRequestReplyTransport<Map<String, Object>> delegate,
         @Nullable Executor requestExecutor
     ) {
+        this(delegate, requestExecutor, "unspecified");
+    }
+
+    private DDRemoteDamRpcTransport(
+        @NotNull MessagingRequestReplyTransport<Map<String, Object>> delegate,
+        @Nullable Executor requestExecutor,
+        @NotNull String topic
+    ) {
         this.delegate = Objects.requireNonNull(delegate);
         this.requestExecutor = requestExecutor;
+        this.topic = topic;
     }
 
     @NotNull
@@ -77,7 +90,7 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
 
     @NotNull
     public static DDRemoteDamRpcTransport forChannel(@NotNull DDRemoteDamChannel channel, @NotNull String topic) {
-        return new DDRemoteDamRpcTransport(DDRemoteDamRequestReplyTransport.forChannel(channel, topic));
+        return new DDRemoteDamRpcTransport(DDRemoteDamRequestReplyTransport.forChannel(channel, topic), null, topic);
     }
 
     @NotNull
@@ -87,7 +100,7 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
         @NotNull Executor requestExecutor
     ) {
         return new DDRemoteDamRpcTransport(DDRemoteDamRequestReplyTransport.forChannel(channel, topic),
-            Objects.requireNonNull(requestExecutor));
+            Objects.requireNonNull(requestExecutor), topic);
     }
 
     @Override
@@ -110,12 +123,14 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
             public void onMessage(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
                 MessagingRequestReplyMessage<MessagingRpcMessage<Object>> decoded = decode(message);
                 if (decoded != null) {
+                    trace("received", decoded);
                     listener.onMessage(decoded);
                 }
             }
 
             @Override
             public void onDisconnect() {
+                log.log(Level.FINE, "RPC transport disconnected service={0}", topic);
                 listener.onDisconnect();
             }
         });
@@ -128,6 +143,7 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
             return CompletableFuture.failedFuture(new MessagingRequestReplyException(MessagingRequestReplyException.Reason.OVERLOADED));
         }
         try {
+            trace("sending", message);
             MessagingRpcMessage<Object> payload = message.payload();
             if (payload != null) {
                 requireType(message.type(), payload.type());
@@ -141,6 +157,8 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
                 if (error == null) {
                     result.complete(null);
                 } else {
+                    log.log(Level.FINE, "RPC send failed service={0} requestId={1}",
+                        new Object[] {topic, message.requestId()});
                     result.completeExceptionally(error);
                 }
             });
@@ -149,6 +167,27 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
             sendBudget.release();
             return CompletableFuture.failedFuture(e);
         }
+    }
+
+    private void trace(@NotNull String direction, @NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> message) {
+        if (log.isLoggable(Level.FINE)) {
+            MessagingRpcMessage<Object> payload = message.payload();
+            log.log(Level.FINE, "RPC {0} service={1} requestId={2} type={3} operation={4} error={5}",
+                new Object[] {direction, topic, message.requestId(), message.type(),
+                    payload == null ? null : safeOperation(payload.operation()),
+                    payload == null ? message.error() : payload.error()});
+        }
+    }
+
+    @Nullable
+    private static String safeOperation(@Nullable String operation) {
+        if (operation == null) {
+            return null;
+        }
+        if (operation.length() > 256 || !operation.matches("[A-Za-z0-9_.$(),\\[\\]-]+")) {
+            return "<invalid>";
+        }
+        return operation;
     }
 
     @NotNull
