@@ -44,5 +44,8 @@ public record DDRemoteDamHandshakeResponse(
     public DDRemoteDamHandshakeResponse {
         Objects.requireNonNull(settings);
         DDRemoteDamMessage.requireText(damSessionId, "damSessionId");
+        if (damSessionId.length() > DDRemoteDamRegistrationRequest.Resume.MAX_SESSION_ID_LENGTH) {
+            throw new IllegalArgumentException("Dam session ID is too long");
+        }
     }
 }

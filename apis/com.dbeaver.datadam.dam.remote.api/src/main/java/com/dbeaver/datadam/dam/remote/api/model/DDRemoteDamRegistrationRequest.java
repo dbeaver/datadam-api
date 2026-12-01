@@ -23,12 +23,19 @@ import java.util.Objects;
 public sealed interface DDRemoteDamRegistrationRequest permits DDRemoteDamHandshakeRequest, DDRemoteDamRegistrationRequest.Resume {
     record Resume(
         @NotNull String damSessionId,
-        @NotNull DDRemoteDamReconnectSecret reconnectSecret
+        @NotNull DDRemoteDamReconnectSecret reconnectSecret,
+        @NotNull DDRemoteDamReconnectSecret nextReconnectSecret
     ) implements DDRemoteDamRegistrationRequest {
+        static final int MAX_SESSION_ID_LENGTH = 256;
+
         public Resume {
             Objects.requireNonNull(reconnectSecret);
+            Objects.requireNonNull(nextReconnectSecret);
+            if (reconnectSecret.equals(nextReconnectSecret)) {
+                throw new IllegalArgumentException("The next reconnect secret must be different");
+            }
             DDRemoteDamMessage.requireText(damSessionId, "damSessionId");
-            if (damSessionId.length() > 256) {
+            if (damSessionId.length() > MAX_SESSION_ID_LENGTH) {
                 throw new IllegalArgumentException("Dam session ID is too long");
             }
         }

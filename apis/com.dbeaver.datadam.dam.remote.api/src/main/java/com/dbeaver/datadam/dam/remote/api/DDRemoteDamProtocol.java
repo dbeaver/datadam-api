@@ -62,6 +62,7 @@ public final class DDRemoteDamProtocol {
     private static final String FIELD_SUGGESTED_NAME = "suggestedName";
     private static final String FIELD_DAM_SESSION_ID = "damSessionId";
     private static final String FIELD_RECONNECT_SECRET = "reconnectSecret";
+    private static final String FIELD_NEXT_RECONNECT_SECRET = "nextReconnectSecret";
 
     private DDRemoteDamProtocol() {
     }
@@ -143,6 +144,7 @@ public final class DDRemoteDamProtocol {
         JsonObject payload = new JsonObject();
         payload.addProperty(FIELD_DAM_SESSION_ID, request.damSessionId());
         payload.addProperty(FIELD_RECONNECT_SECRET, request.reconnectSecret().value());
+        payload.addProperty(FIELD_NEXT_RECONNECT_SECRET, request.nextReconnectSecret().value());
         return envelope(TYPE_RECONNECT_REQUEST, payload).toString();
     }
 
@@ -162,14 +164,15 @@ public final class DDRemoteDamProtocol {
             case TYPE_HANDSHAKE_REQUEST -> readHandshakeRequest(payload);
             case TYPE_RECONNECT_REQUEST -> new DDRemoteDamRegistrationRequest.Resume(
                 readString(payload, FIELD_DAM_SESSION_ID),
-                new DDRemoteDamReconnectSecret(readString(payload, FIELD_RECONNECT_SECRET)));
+                new DDRemoteDamReconnectSecret(readString(payload, FIELD_RECONNECT_SECRET)),
+                new DDRemoteDamReconnectSecret(readString(payload, FIELD_NEXT_RECONNECT_SECRET)));
             default -> throw new IllegalArgumentException("Expected a registration request");
         };
     }
 
     @NotNull
     private static DDRemoteDamHandshakeRequest readHandshakeRequest(@NotNull JsonObject payload) {
-        if (payload.has(FIELD_DAM_SESSION_ID) || payload.has(FIELD_RECONNECT_SECRET)) {
+        if (payload.has(FIELD_DAM_SESSION_ID) || payload.has(FIELD_RECONNECT_SECRET) || payload.has(FIELD_NEXT_RECONNECT_SECRET)) {
             throw new IllegalArgumentException("Reconnect credentials require a resume request");
         }
         return new DDRemoteDamHandshakeRequest(
