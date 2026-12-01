@@ -27,7 +27,7 @@ public record DDRemoteDamHandshakeRequest(
     @NotNull String product,
     @NotNull String version,
     @Nullable String suggestedName
-) {
+) implements DDRemoteDamRegistrationRequest {
     public static final int MAX_WORKSPACE_ID_LENGTH = 256;
     public static final int MAX_CLIENT_DAM_ID_LENGTH = 2048;
 

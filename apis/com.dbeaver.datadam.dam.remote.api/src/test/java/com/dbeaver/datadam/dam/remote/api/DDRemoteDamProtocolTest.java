@@ -23,6 +23,8 @@ import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamAuthenticationRequest
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeRequest;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeResponse;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
+import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamReconnectSecret;
+import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamRegistrationRequest;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
 import com.dbeaver.datadam.dam.remote.api.service.desktop.DDRemoteDamSettingsService;
 import com.dbeaver.datadam.dam.remote.api.service.desktop.DDSharedProjectEventsService;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -162,6 +165,46 @@ class DDRemoteDamProtocolTest {
         assertFalse(encoded.contains("accountId"));
         assertFalse(encoded.contains("accessToken"));
         assertFalse(encoded.contains("protocolVersion"));
+    }
+
+    @Test
+    void distinguishesNewRegistrationsFromReconnectAndRedactsTheSecret() {
+        var hello = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "1", "Work Dam");
+        var secret = DDRemoteDamReconnectSecret.fromBytes(new byte[DDRemoteDamReconnectSecret.BYTE_LENGTH]);
+        var ready = new DDRemoteDamHandshakeResponse("session-1", DDRemoteDamSettings.EMPTY, true, secret);
+        var resume = new DDRemoteDamRegistrationRequest.Resume(ready.damSessionId(), secret);
+        String encodedResume = DDRemoteDamProtocol.encodeReconnectRequest(resume);
+        var payload = JsonParser.parseString(encodedResume).getAsJsonObject().getAsJsonObject("payload");
+
+        assertEquals(hello, DDRemoteDamProtocol.decodeRegistrationRequest(DDRemoteDamProtocol.encodeHandshakeRequest(hello)));
+        assertEquals(ready, DDRemoteDamProtocol.decodeHandshakeResponse(DDRemoteDamProtocol.encodeHandshakeResponse(ready)));
+        assertEquals(Set.of("damSessionId", "reconnectSecret"), payload.keySet());
+        assertEquals(resume, DDRemoteDamProtocol.decodeRegistrationRequest(encodedResume));
+        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeRequest(encodedResume));
+        assertFalse(ready.toString().contains(secret.value()));
+        assertFalse(resume.toString().contains(secret.value()));
+    }
+
+    @Test
+    void rejectsMissingOrInvalidReconnectCredentials() {
+        var hello = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "1");
+        var secret = DDRemoteDamReconnectSecret.fromBytes(new byte[DDRemoteDamReconnectSecret.BYTE_LENGTH]);
+        var resume = new DDRemoteDamRegistrationRequest.Resume("session-1", secret);
+        var frame = JsonParser.parseString(DDRemoteDamProtocol.encodeReconnectRequest(resume)).getAsJsonObject();
+        var payload = frame.getAsJsonObject("payload");
+
+        var helloFrame = JsonParser.parseString(DDRemoteDamProtocol.encodeHandshakeRequest(hello)).getAsJsonObject();
+        helloFrame.getAsJsonObject("payload").addProperty("reconnectSecret", secret.value());
+        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(helloFrame.toString()));
+        payload.remove("damSessionId");
+        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(frame.toString()));
+        payload.addProperty("damSessionId", "session-1");
+        payload.remove("reconnectSecret");
+        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(frame.toString()));
+        for (String value : List.of("too-short", secret.value() + "=", "A".repeat(42) + "B", "!".repeat(43))) {
+            payload.addProperty("reconnectSecret", value);
+            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(frame.toString()));
+        }
     }
 
     @Test
