@@ -48,6 +48,7 @@ public final class DDRemoteDamProtocol {
     public static final String TYPE_AUTHENTICATION_REQUEST = "authenticate";
     private static final String TYPE_RECONNECT_REQUEST = "resume";
     public static final int REGISTRATION_LIMIT_EXCEEDED = 4409;
+    public static final int RESUME_REJECTED = 4410;
 
     private static final String FIELD_TOPIC = "topic";
     private static final String FIELD_TYPE = "type";
