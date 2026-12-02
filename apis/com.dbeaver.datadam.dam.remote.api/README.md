@@ -16,9 +16,10 @@ requests without this field remain supported; null means no suggestion and is om
 When supplied, the name uses the same normalization and 256-Unicode-code-point limit as Account renames;
 blank, non-string, and oversized values are rejected.
 `DDRemoteDamHandshakeResponse` returns the assigned `damSessionId` and `DDRemoteDamSettings`, containing immutable
-`account` and `dam` string maps. The optional `authenticationRefresh` flag advertises in-place token renewal.
-The desktop applies this snapshot before registering settings-dependent services
-and registers `service.desktop.DDRemoteDamSettingsService` (`dbeaver.dam.settings`) for subsequent complete snapshots. A missing
+`account` and `dam` string maps. Its required `accountId` is verified by the server.
+The optional `authenticationRefresh` flag advertises in-place token renewal.
+The desktop applies the settings snapshot before registering settings-dependent services and registers
+`service.desktop.DDRemoteDamSettingsService` (`dbeaver.dam.settings`) for subsequent complete snapshots. A missing
 settings field from an older broker produces empty maps; MCP remains disabled until explicitly enabled for the DAM.
 Setting keys are declared in `DDRemoteDamSettingKeys`. Settings reads and writes use Account GraphQL.
 The WebSocket path is `/ws`. DBeaver sends `hello` to start a session, `resume` to reconnect to a session,
@@ -81,8 +82,9 @@ A temporary server failure (`1011`) allows retrying `resume` with backoff. On `4
 has verified the owner and credential, but the session has expired; DBeaver starts a new session with `hello` using
 the same permanent credential. Reconnecting does not replay pending RPC calls.
 
-`DDRemoteDamSessionInfo` contains `appDeploymentId`, `appInstanceId`, `damSessionId`, and the handshake settings snapshot.
-Transport identity uses only the three session identifiers; updated settings do not replace a physical session.
+`DDRemoteDamSessionInfo` contains the verified `accountId`, `appDeploymentId`, `appInstanceId`, `damSessionId`,
+and the handshake settings snapshot. Transport identity includes the account and the three session identifiers;
+updated settings do not replace a physical session.
 `DDRemoteDamSession` adds `product` and `version` for registry presentation. All fields are nonblank strings.
 Concurrent sessions may share deployment and instance IDs when their account or client DAM identity differs; consumers
 must use `damSessionId` to distinguish transport sessions. Deployment ID, product, and version are peer-supplied metadata, not
@@ -192,8 +194,9 @@ communication failures still throw, since some leave it unknown whether the key 
 `com.dbeaver.messaging.rpc` supplies typed proxies and implementation registration independently of DataDam and WebSocket.
 `DDRemoteDamRpcTransport` adapts request/reply to `MessagingRpcMessage<JsonElement>`. Application serialization is selected
 through a codec, for example `new DDRemoteDamGsonRpcCodec(new Gson())`. The codec retains the application's Gson adapters
-and naming policies, preserves declared generic types, and handles each argument independently. A varargs array is one
-argument; JSON null is a nullable payload. Each proxy and registration can use a different compatible codec.
+and naming policies except for `LocalDateTime` and `OffsetDateTime`: these types always use ISO-8601 on the RPC wire so
+peers agree on their representation. It preserves declared generic types and handles each argument independently.
+A varargs array is one argument; JSON null is a nullable payload. Each proxy and registration can use a different compatible codec.
 Proxy timeout overloads accept `Duration`, without changing other proxies or the shared endpoint; the default is
 30 seconds unless endpoint options specify otherwise.
 
@@ -226,6 +229,10 @@ Error `exception` is null or an object with string `type`, nullable `message`, s
 Causes and suppressed exceptions are formatted remotely; no `Throwable` is serialized and application codecs are not used.
 Each argument and response can be any JSON value, while the outer topic message remains an object. Existing correlation,
 source validation, and authentication still apply. Malformed envelopes are ignored without exposing raw contents.
+
+Desktop and Remote DAM currently limit each complete UTF-8 WebSocket message to 4 MiB, including the RPC envelope,
+JSON, and Base64-encoded project ciphertext. This is not a 4 MiB raw-file limit: Base64 and framing reduce the
+available space for file contents. Larger transfers need transparent transport chunking, which is not yet implemented.
 
 Framing, snapshot copying, and outstanding sends are bounded to 128 operations without a waiting queue. Cancellation does
 not release a send slot until its underlying operation finishes. Business contracts use ordinary synchronous methods;

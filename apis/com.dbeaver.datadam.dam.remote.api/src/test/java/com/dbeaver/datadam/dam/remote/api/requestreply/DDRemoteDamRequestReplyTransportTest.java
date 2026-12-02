@@ -20,16 +20,8 @@ import com.dbeaver.datadam.dam.remote.api.exception.DDRemoteDamException;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionInfo;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannel;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannelState;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannelStatus;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamMessageListener;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamSubscription;
-import com.dbeaver.messaging.requestreply.MessagingRequestReplyEndpoint;
-import com.dbeaver.messaging.requestreply.MessagingRequestReplyException;
-import com.dbeaver.messaging.requestreply.MessagingRequestReplyMessage;
-import com.dbeaver.messaging.requestreply.MessagingRequestReplyTransport;
-import com.dbeaver.messaging.requestreply.MessagingSubscription;
+import com.dbeaver.datadam.dam.remote.api.transport.*;
+import com.dbeaver.messaging.requestreply.*;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.junit.jupiter.api.Assertions;
@@ -37,26 +29,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
+import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 @Timeout(10)
 class DDRemoteDamRequestReplyTransportTest {
     private static final String TOPIC = "projects";
-    private static final DDRemoteDamSessionInfo SESSION = new DDRemoteDamSessionInfo("remoteDam", "run", "socket");
+    private static final UUID ACCOUNT = UUID.fromString("11111111-1111-1111-1111-111111111111");
+    private static final DDRemoteDamSessionInfo SESSION = new DDRemoteDamSessionInfo("remoteDam", "run", "socket",
+        DDRemoteDamSettings.EMPTY, ACCOUNT);
 
     @Test
     void exchangesRequestsInBothDirectionsThroughExistingMessageChannels() throws Exception {
@@ -220,7 +203,7 @@ class DDRemoteDamRequestReplyTransportTest {
             adapter.send(request(endpoint)).toCompletableFuture().join();
             DDRemoteDamMessage wire = channel.sent.getLast();
             var updated = new DDRemoteDamSessionInfo(SESSION.appDeploymentId(), SESSION.appInstanceId(), SESSION.damSessionId(),
-                new DDRemoteDamSettings(Map.of("mcp.enabled", "false"), Map.of()));
+                new DDRemoteDamSettings(Map.of("mcp.enabled", "false"), Map.of()), ACCOUNT);
             channel.setStatus(new DDRemoteDamChannelStatus(DDRemoteDamChannelState.CONNECTED, updated));
             channel.deliver(SESSION, wire);
             channel.deliver(updated, wire);
@@ -238,16 +221,17 @@ class DDRemoteDamRequestReplyTransportTest {
         try (var subscription = adapter.subscribe(endpoint, received)) {
             adapter.send(request(endpoint)).toCompletableFuture().join();
             DDRemoteDamMessage wire = channel.sent.getLast();
-            channel.deliver(new DDRemoteDamSessionInfo("other", "run", "socket"), wire);
-            channel.deliver(new DDRemoteDamSessionInfo("remoteDam", "other", "socket"), wire);
-            channel.deliver(new DDRemoteDamSessionInfo("remoteDam", "run", "other"), wire);
+            channel.deliver(new DDRemoteDamSessionInfo("other", "run", "socket", DDRemoteDamSettings.EMPTY, ACCOUNT), wire);
+            channel.deliver(new DDRemoteDamSessionInfo("remoteDam", "other", "socket", DDRemoteDamSettings.EMPTY, ACCOUNT), wire);
+            channel.deliver(new DDRemoteDamSessionInfo("remoteDam", "run", "other", DDRemoteDamSettings.EMPTY, ACCOUNT), wire);
             Assertions.assertTrue(received.messages.isEmpty());
             channel.setStatus(new DDRemoteDamChannelStatus(DDRemoteDamChannelState.DISCONNECTED, null));
             Assertions.assertEquals(1, received.disconnects);
             assertFailure(MessagingRequestReplyException.Reason.DISCONNECTED, adapter.send(request(endpoint)));
             channel.deliver(SESSION, wire);
             Assertions.assertTrue(received.messages.isEmpty());
-            DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "new-run", "new-socket");
+            DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "new-run", "new-socket",
+                DDRemoteDamSettings.EMPTY, ACCOUNT);
             channel.setStatus(new DDRemoteDamChannelStatus(DDRemoteDamChannelState.CONNECTED, replacement));
             channel.deliver(SESSION, wire);
             channel.deliver(replacement, wire);
@@ -286,7 +270,8 @@ class DDRemoteDamRequestReplyTransportTest {
             try {
                 await(messageEntered);
                 CountDownLatch replacing = new CountDownLatch(1);
-                DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "next-run", "next-socket");
+                DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "next-run", "next-socket",
+                    DDRemoteDamSettings.EMPTY, ACCOUNT);
                 FutureTask<Void> state = async(() -> {
                     replacing.countDown();
                     channel.setStatus(new DDRemoteDamChannelStatus(DDRemoteDamChannelState.CONNECTED, replacement));
@@ -334,7 +319,8 @@ class DDRemoteDamRequestReplyTransportTest {
         })) {
             adapter.send(request(endpoint)).toCompletableFuture().join();
             DDRemoteDamMessage wire = channel.sent.getLast();
-            DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "next-run", "next-socket");
+            DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "next-run", "next-socket",
+                DDRemoteDamSettings.EMPTY, ACCOUNT);
             FutureTask<Void> state = async(() ->
                 channel.setStatus(new DDRemoteDamChannelStatus(DDRemoteDamChannelState.CONNECTED, replacement)));
             try {
@@ -406,7 +392,8 @@ class DDRemoteDamRequestReplyTransportTest {
         })) {
             adapter.send(request(endpoint)).toCompletableFuture().join();
             DDRemoteDamMessage wire = channel.sent.getLast();
-            DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "next-run", "next-socket");
+            DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "next-run", "next-socket",
+                DDRemoteDamSettings.EMPTY, ACCOUNT);
             DDRemoteDamChannelStatus ready = new DDRemoteDamChannelStatus(DDRemoteDamChannelState.CONNECTED, replacement);
             channel.status = ready;
 

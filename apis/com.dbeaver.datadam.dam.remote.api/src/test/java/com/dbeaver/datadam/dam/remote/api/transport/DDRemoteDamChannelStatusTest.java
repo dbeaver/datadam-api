@@ -17,11 +17,15 @@
 package com.dbeaver.datadam.dam.remote.api.transport;
 
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionInfo;
+import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.UUID;
+
 class DDRemoteDamChannelStatusTest {
-    private static final DDRemoteDamSessionInfo SESSION = new DDRemoteDamSessionInfo("deployment", "run", "socket");
+    private static final DDRemoteDamSessionInfo SESSION = new DDRemoteDamSessionInfo("deployment", "run", "socket",
+        DDRemoteDamSettings.EMPTY, UUID.fromString("11111111-1111-1111-1111-111111111111"));
 
     @Test
     void onlyConnectedStatusIsReadyAndCarriesSessionInformation() {

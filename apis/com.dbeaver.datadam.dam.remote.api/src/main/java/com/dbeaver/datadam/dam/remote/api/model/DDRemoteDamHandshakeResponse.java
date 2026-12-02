@@ -19,22 +19,17 @@ package com.dbeaver.datadam.dam.remote.api.model;
 import org.jkiss.code.NotNull;
 
 import java.util.Objects;
+import java.util.UUID;
 
 public record DDRemoteDamHandshakeResponse(
     @NotNull String damSessionId,
     @NotNull DDRemoteDamSettings settings,
-    boolean authenticationRefresh
+    boolean authenticationRefresh,
+    @NotNull UUID accountId
 ) {
-    public DDRemoteDamHandshakeResponse(@NotNull String damSessionId, @NotNull DDRemoteDamSettings settings) {
-        this(damSessionId, settings, false);
-    }
-
-    public DDRemoteDamHandshakeResponse(@NotNull String damSessionId) {
-        this(damSessionId, DDRemoteDamSettings.EMPTY);
-    }
-
     public DDRemoteDamHandshakeResponse {
         Objects.requireNonNull(settings);
+        Objects.requireNonNull(accountId);
         DDRemoteDamMessage.requireText(damSessionId, "damSessionId");
         if (damSessionId.length() > DDRemoteDamRegistrationRequest.Resume.MAX_SESSION_ID_LENGTH) {
             throw new IllegalArgumentException("Dam session ID is too long");

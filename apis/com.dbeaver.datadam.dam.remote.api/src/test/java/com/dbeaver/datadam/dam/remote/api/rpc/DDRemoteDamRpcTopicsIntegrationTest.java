@@ -16,13 +16,11 @@
  */
 package com.dbeaver.datadam.dam.remote.api.rpc;
 
+import com.dbeaver.datadam.dam.remote.api.model.DDConnectedRemoteDam;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionInfo;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannel;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannelState;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannelStatus;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamMessageListener;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamSubscription;
+import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
+import com.dbeaver.datadam.dam.remote.api.transport.*;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyOptions;
 import com.dbeaver.messaging.rpc.MessagingRpcCodec;
 import com.dbeaver.messaging.rpc.MessagingRpcEndpoint;
@@ -37,8 +35,11 @@ import org.junit.jupiter.api.Timeout;
 
 import java.lang.reflect.Type;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -46,7 +47,8 @@ import java.util.function.Consumer;
 
 @Timeout(10)
 class DDRemoteDamRpcTopicsIntegrationTest {
-    private static final DDRemoteDamSessionInfo SESSION = new DDRemoteDamSessionInfo("remoteDam", "run", "physical-session");
+    private static final DDRemoteDamSessionInfo SESSION = new DDRemoteDamSessionInfo("remoteDam", "run", "physical-session",
+        DDRemoteDamSettings.EMPTY, UUID.fromString("11111111-1111-1111-1111-111111111111"));
     private static final MessagingRequestReplyOptions OPTIONS = new MessagingRequestReplyOptions(Duration.ofSeconds(2), 16, 8);
 
     @Test
@@ -61,6 +63,13 @@ class DDRemoteDamRpcTopicsIntegrationTest {
         firstBackend.forward = remoteDam::receive;
         secondBackend.forward = remoteDam::receive;
         var codec = new DDRemoteDamGsonRpcCodec(new Gson());
+        OffsetDateTime now = OffsetDateTime.parse("2026-01-01T10:00:00Z");
+        var dam = new DDConnectedRemoteDam("dam", "deployment", "instance", "workspace", null, true, 1,
+            List.of(new DDConnectedRemoteDam.Application("Desktop", "1.0")), now, now, null, "client", List.of(), "Desktop");
+        Assertions.assertEquals(dam, codec.decode(codec.encode(dam, DDConnectedRemoteDam.class), DDConnectedRemoteDam.class));
+        LocalDateTime revisionTime = LocalDateTime.parse("2026-01-01T10:00:00");
+        Assertions.assertEquals(revisionTime,
+            codec.decode(codec.encode(revisionTime, LocalDateTime.class), LocalDateTime.class));
         String firstTopic = "hello.files.v2";
         String secondTopic = "developer..chosen-topic";
         var serviceCodec = new PrefixCodec("response:", "argument:");
