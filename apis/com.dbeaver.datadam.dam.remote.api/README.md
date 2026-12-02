@@ -160,8 +160,9 @@ communication failures still throw, since some leave it unknown whether the key 
 `com.dbeaver.messaging.rpc` supplies typed proxies and implementation registration independently of DataDam and WebSocket.
 `DDRemoteDamRpcTransport` adapts request/reply to `MessagingRpcMessage<JsonElement>`. Application serialization is selected
 through a codec, for example `new DDRemoteDamGsonRpcCodec(new Gson())`. The codec retains the application's Gson adapters
-and naming policies, preserves declared generic types, and handles each argument independently. A varargs array is one
-argument; JSON null is a nullable payload. Each proxy and registration can use a different compatible codec.
+and naming policies except for `LocalDateTime` and `OffsetDateTime`: these types always use ISO-8601 on the RPC wire so
+peers agree on their representation. It preserves declared generic types and handles each argument independently.
+A varargs array is one argument; JSON null is a nullable payload. Each proxy and registration can use a different compatible codec.
 Proxy timeout overloads accept `Duration`, without changing other proxies or the shared endpoint; the default is
 30 seconds unless endpoint options specify otherwise.
 
