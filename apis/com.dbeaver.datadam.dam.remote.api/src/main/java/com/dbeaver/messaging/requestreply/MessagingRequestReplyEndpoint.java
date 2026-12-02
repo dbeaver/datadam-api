@@ -102,16 +102,18 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         long started = nanoTime.getAsLong();
         UUID requestId = UUID.randomUUID();
         Pending call = new Pending(started, nanos);
-        synchronized (lock) {
-            if (closed) {
-                throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.CLOSED);
-            }
-            if (pending.size() >= options.maxPendingRequests()) {
-                throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.OVERLOADED);
-            }
-            pending.put(requestId, call);
-        }
+        long traceStarted = log.isLoggable(Level.FINE) ? System.nanoTime() : 0;
+        String outcome = "success";
         try {
+            synchronized (lock) {
+                if (closed) {
+                    throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.CLOSED);
+                }
+                if (pending.size() >= options.maxPendingRequests()) {
+                    throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.OVERLOADED);
+                }
+                pending.put(requestId, call);
+            }
             if (call.remaining() <= 0) {
                 fail(requestId, call, new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT));
             } else {
@@ -125,12 +127,24 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
             }
         } catch (ExecutionException e) {
             if (e.getCause() instanceof MessagingRequestReplyException failure) {
+                outcome = failure.reason().name();
                 throw failure;
             }
+            outcome = MessagingRequestReplyException.Reason.SEND_FAILED.name();
             throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.SEND_FAILED, e.getCause());
+        } catch (MessagingRequestReplyException e) {
+            outcome = e.reason().name();
+            throw e;
+        } catch (InterruptedException e) {
+            outcome = "INTERRUPTED";
+            throw e;
         } finally {
             synchronized (lock) {
                 pending.remove(requestId, call);
+            }
+            if (traceStarted != 0) {
+                log.log(Level.FINE, "RPC request {0} outcome={1} durationMs={2}",
+                    new Object[] {requestId, outcome, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - traceStarted)});
             }
         }
     }

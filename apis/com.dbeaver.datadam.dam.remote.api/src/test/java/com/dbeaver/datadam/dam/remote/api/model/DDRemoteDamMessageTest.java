@@ -21,13 +21,9 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.*;
 
 class DDRemoteDamMessageTest {
     @Test
@@ -98,9 +94,16 @@ class DDRemoteDamMessageTest {
 
     @Test
     void rejectsMissingSessionIdentifiers() {
-        assertThrows(IllegalArgumentException.class, () -> new DDRemoteDamSessionInfo(" ", "run-1", "session-1"));
-        assertThrows(IllegalArgumentException.class, () -> new DDRemoteDamSessionInfo("DI_remoteDam", " ", "session-1"));
-        assertThrows(IllegalArgumentException.class, () -> new DDRemoteDamSessionInfo("DI_remoteDam", "run-1", " "));
+        UUID accountId = UUID.fromString("11111111-1111-1111-1111-111111111111");
+        assertThrows(IllegalArgumentException.class, () -> new DDRemoteDamSessionInfo(" ", "run-1", "session-1", DDRemoteDamSettings.EMPTY, accountId));
+        assertThrows(IllegalArgumentException.class, () -> new DDRemoteDamSessionInfo("DI_remoteDam", " ", "session-1", DDRemoteDamSettings.EMPTY, accountId));
+        assertThrows(IllegalArgumentException.class, () -> new DDRemoteDamSessionInfo("DI_remoteDam", "run-1", " ", DDRemoteDamSettings.EMPTY, accountId));
+        assertThrows(NullPointerException.class, () -> new DDRemoteDamSessionInfo(
+            "DI_remoteDam", "run-1", "session-1", DDRemoteDamSettings.EMPTY, null));
+        var session = new DDRemoteDamSessionInfo("DI_remoteDam", "run-1", "session-1", DDRemoteDamSettings.EMPTY, accountId);
+        assertFalse(session.isSameSession(new DDRemoteDamSessionInfo(
+            "DI_remoteDam", "run-1", "session-1", DDRemoteDamSettings.EMPTY,
+            UUID.fromString("22222222-2222-2222-2222-222222222222"))));
     }
 
     @Test

@@ -18,6 +18,7 @@ package com.dbeaver.datadam.dam.remote.api.service.web;
 
 import com.dbeaver.datadam.api.base.DDRemoteService;
 import com.dbeaver.datadam.dam.remote.api.exception.DDRemoteDamException;
+import com.dbeaver.datadam.dam.remote.api.model.DDGatewayCryptoState;
 import com.dbeaver.datadam.dam.remote.api.model.DDGatewayKeyMaterial;
 import com.dbeaver.datadam.dam.remote.api.model.DDGatewayKeyRegistrationStatus;
 import org.jkiss.code.NotNull;
@@ -25,6 +26,9 @@ import org.jkiss.code.NotNull;
 /** Account-scoped encryption keys on the web server, accessed by an authenticated Desktop session. */
 public interface DDGatewayKeyService extends DDRemoteService {
     String SERVICE_ID = "datadam.account.gateway-keys";
+
+    @NotNull
+    DDGatewayCryptoState getCryptoState() throws DDRemoteDamException;
 
     /** Whether this account has a configured, encrypted key bundle. Requires storage key read permission. */
     boolean isKeysPresent() throws DDRemoteDamException;
