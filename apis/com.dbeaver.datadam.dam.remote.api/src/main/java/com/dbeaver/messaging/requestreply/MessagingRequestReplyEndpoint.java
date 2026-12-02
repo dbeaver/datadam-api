@@ -143,7 +143,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                 pending.remove(requestId, call);
             }
             if (traceStarted != 0) {
-                log.log(Level.FINE, "RPC request {0} transport={1} durationMs={2}",
+                log.log(Level.FINE, "RPC request {0} outcome={1} durationMs={2}",
                     new Object[] {requestId, outcome, TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - traceStarted)});
             }
         }
