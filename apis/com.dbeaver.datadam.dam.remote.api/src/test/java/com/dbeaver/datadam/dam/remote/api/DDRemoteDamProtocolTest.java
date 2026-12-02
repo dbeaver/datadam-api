@@ -25,6 +25,7 @@ import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeResponse;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamReconnectSecret;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamRegistrationRequest;
+import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSecret;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
 import com.dbeaver.datadam.dam.remote.api.service.desktop.DDRemoteDamSettingsService;
 import com.dbeaver.datadam.dam.remote.api.service.desktop.DDSharedProjectEventsService;
@@ -185,6 +186,50 @@ class DDRemoteDamProtocolTest {
         assertFalse(ready.toString().contains(secret.value()));
         assertFalse(resume.toString().contains(secret.value()));
         assertFalse(resume.toString().contains(nextSecret.value()));
+    }
+
+    @Test
+    void carriesThePermanentDamSecretOnlyOnRegistrationRequests() {
+        var metadata = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "1", "Work Dam");
+        var damSecret = new DDRemoteDamSecret("C" + "A".repeat(42));
+        var reconnectSecret = DDRemoteDamReconnectSecret.fromBytes(new byte[DDRemoteDamReconnectSecret.BYTE_LENGTH]);
+        var nextReconnectSecret = new DDRemoteDamReconnectSecret("B" + "A".repeat(42));
+        var hello = new DDRemoteDamRegistrationRequest.Hello(metadata, damSecret);
+        var resume = new DDRemoteDamRegistrationRequest.Resume("session-1", reconnectSecret, nextReconnectSecret, damSecret);
+        var ready = new DDRemoteDamHandshakeResponse("session-1", DDRemoteDamSettings.EMPTY, true, reconnectSecret);
+        String encodedHello = DDRemoteDamProtocol.encodeHandshakeRequest(metadata, damSecret);
+        String encodedResume = DDRemoteDamProtocol.encodeReconnectRequest(resume);
+
+        for (String registration : List.of(encodedHello, encodedResume)) {
+            var payload = JsonParser.parseString(registration).getAsJsonObject().getAsJsonObject("payload");
+            assertEquals(damSecret.value(), payload.get("damSecret").getAsString());
+        }
+        assertEquals(hello, DDRemoteDamProtocol.decodeRegistrationRequest(encodedHello));
+        assertEquals(resume, DDRemoteDamProtocol.decodeRegistrationRequest(encodedResume));
+        assertEquals(metadata, DDRemoteDamProtocol.decodeHandshakeRequest(encodedHello));
+        assertFalse(DDRemoteDamProtocol.encodeHandshakeResponse(ready).contains("damSecret"));
+        assertFalse(damSecret.toString().contains(damSecret.value()));
+        assertFalse(hello.toString().contains(damSecret.value()));
+        assertFalse(resume.toString().contains(damSecret.value()));
+    }
+
+    @Test
+    void rejectsMalformedDamSecretsWhenDecodingRegistrationRequests() {
+        var metadata = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "1");
+        var reconnectSecret = DDRemoteDamReconnectSecret.fromBytes(new byte[DDRemoteDamReconnectSecret.BYTE_LENGTH]);
+        var nextReconnectSecret = new DDRemoteDamReconnectSecret("B" + "A".repeat(42));
+        var resume = new DDRemoteDamRegistrationRequest.Resume("session-1", reconnectSecret, nextReconnectSecret);
+        var helloFrame = JsonParser.parseString(DDRemoteDamProtocol.encodeHandshakeRequest(metadata)).getAsJsonObject();
+        var resumeFrame = JsonParser.parseString(DDRemoteDamProtocol.encodeReconnectRequest(resume)).getAsJsonObject();
+
+        for (String value : List.of("null", "42", "\" \"", "\"too-short\"",
+            "\"" + "A".repeat(43) + "=\"", "\"" + "!".repeat(43) + "\"", "\"" + "A".repeat(42) + "B\"")) {
+            for (JsonObject frame : List.of(helloFrame, resumeFrame)) {
+                frame.getAsJsonObject("payload").add("damSecret", JsonParser.parseString(value));
+                assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(frame.toString()));
+            }
+            assertEquals(metadata, DDRemoteDamProtocol.decodeHandshakeRequest(helloFrame.toString()));
+        }
     }
 
     @Test

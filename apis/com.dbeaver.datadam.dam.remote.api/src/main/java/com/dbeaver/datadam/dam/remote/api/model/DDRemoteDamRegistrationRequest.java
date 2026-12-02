@@ -17,16 +17,38 @@
 package com.dbeaver.datadam.dam.remote.api.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 import java.util.Objects;
 
-public sealed interface DDRemoteDamRegistrationRequest permits DDRemoteDamHandshakeRequest, DDRemoteDamRegistrationRequest.Resume {
+public sealed interface DDRemoteDamRegistrationRequest
+    permits DDRemoteDamHandshakeRequest, DDRemoteDamRegistrationRequest.Hello, DDRemoteDamRegistrationRequest.Resume {
+
+    record Hello(
+        @NotNull DDRemoteDamHandshakeRequest request,
+        @NotNull DDRemoteDamSecret damSecret
+    ) implements DDRemoteDamRegistrationRequest {
+        public Hello {
+            Objects.requireNonNull(request);
+            Objects.requireNonNull(damSecret);
+        }
+    }
+
     record Resume(
         @NotNull String damSessionId,
         @NotNull DDRemoteDamReconnectSecret reconnectSecret,
-        @NotNull DDRemoteDamReconnectSecret nextReconnectSecret
+        @NotNull DDRemoteDamReconnectSecret nextReconnectSecret,
+        @Nullable DDRemoteDamSecret damSecret
     ) implements DDRemoteDamRegistrationRequest {
         static final int MAX_SESSION_ID_LENGTH = 256;
+
+        public Resume(
+            @NotNull String damSessionId,
+            @NotNull DDRemoteDamReconnectSecret reconnectSecret,
+            @NotNull DDRemoteDamReconnectSecret nextReconnectSecret
+        ) {
+            this(damSessionId, reconnectSecret, nextReconnectSecret, null);
+        }
 
         public Resume {
             Objects.requireNonNull(reconnectSecret);

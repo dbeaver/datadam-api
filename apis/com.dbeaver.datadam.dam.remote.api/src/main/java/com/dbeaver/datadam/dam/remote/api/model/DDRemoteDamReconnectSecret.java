@@ -17,6 +17,7 @@
 package com.dbeaver.datadam.dam.remote.api.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 import java.util.Base64;
 import java.util.regex.Pattern;
@@ -27,10 +28,14 @@ public record DDRemoteDamReconnectSecret(@NotNull String value) {
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
 
     public DDRemoteDamReconnectSecret {
-        if (value == null || !ENCODED.matcher(value).matches()
-            || !ENCODER.encodeToString(Base64.getUrlDecoder().decode(value)).equals(value)) {
+        if (!isCanonicalEncoding(value)) {
             throw new IllegalArgumentException("Invalid reconnect secret");
         }
+    }
+
+    static boolean isCanonicalEncoding(@Nullable String value) {
+        return value != null && ENCODED.matcher(value).matches()
+            && ENCODER.encodeToString(Base64.getUrlDecoder().decode(value)).equals(value);
     }
 
     @NotNull

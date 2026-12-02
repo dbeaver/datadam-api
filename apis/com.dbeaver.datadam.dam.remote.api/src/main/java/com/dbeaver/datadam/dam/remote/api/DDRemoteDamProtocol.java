@@ -23,6 +23,7 @@ import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamPayload;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamReconnectSecret;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamRegistrationRequest;
+import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSecret;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionRequest;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
 import com.google.gson.Gson;
@@ -50,6 +51,7 @@ public final class DDRemoteDamProtocol {
     public static final int REGISTRATION_LIMIT_EXCEEDED = 4409;
     public static final int RESUME_REJECTED = 4410;
     public static final int RESUME_EXPIRED = 4411;
+    public static final int DAM_REGISTRATION_REJECTED = 4412;
 
     private static final String FIELD_TOPIC = "topic";
     private static final String FIELD_TYPE = "type";
@@ -62,6 +64,7 @@ public final class DDRemoteDamProtocol {
     private static final String FIELD_VERSION = "version";
     private static final String FIELD_SUGGESTED_NAME = "suggestedName";
     private static final String FIELD_DAM_SESSION_ID = "damSessionId";
+    private static final String FIELD_DAM_SECRET = "damSecret";
     private static final String FIELD_RECONNECT_SECRET = "reconnectSecret";
     private static final String FIELD_NEXT_RECONNECT_SECRET = "nextReconnectSecret";
 
@@ -127,6 +130,18 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     public static String encodeHandshakeRequest(@NotNull DDRemoteDamHandshakeRequest hello) {
+        return envelope(TYPE_HANDSHAKE_REQUEST, writeHandshakePayload(hello)).toString();
+    }
+
+    @NotNull
+    public static String encodeHandshakeRequest(@NotNull DDRemoteDamHandshakeRequest hello, @NotNull DDRemoteDamSecret damSecret) {
+        JsonObject payload = writeHandshakePayload(hello);
+        payload.addProperty(FIELD_DAM_SECRET, damSecret.value());
+        return envelope(TYPE_HANDSHAKE_REQUEST, payload).toString();
+    }
+
+    @NotNull
+    private static JsonObject writeHandshakePayload(@NotNull DDRemoteDamHandshakeRequest hello) {
         JsonObject payload = new JsonObject();
         payload.addProperty(FIELD_APP_DEPLOYMENT_ID, hello.appDeploymentId());
         payload.addProperty(FIELD_APP_INSTANCE_ID, hello.appInstanceId());
@@ -137,7 +152,7 @@ public final class DDRemoteDamProtocol {
         if (hello.suggestedName() != null) {
             payload.addProperty(FIELD_SUGGESTED_NAME, hello.suggestedName());
         }
-        return envelope(TYPE_HANDSHAKE_REQUEST, payload).toString();
+        return payload;
     }
 
     @NotNull
@@ -146,6 +161,10 @@ public final class DDRemoteDamProtocol {
         payload.addProperty(FIELD_DAM_SESSION_ID, request.damSessionId());
         payload.addProperty(FIELD_RECONNECT_SECRET, request.reconnectSecret().value());
         payload.addProperty(FIELD_NEXT_RECONNECT_SECRET, request.nextReconnectSecret().value());
+        DDRemoteDamSecret damSecret = request.damSecret();
+        if (damSecret != null) {
+            payload.addProperty(FIELD_DAM_SECRET, damSecret.value());
+        }
         return envelope(TYPE_RECONNECT_REQUEST, payload).toString();
     }
 
@@ -162,13 +181,24 @@ public final class DDRemoteDamProtocol {
         }
         JsonObject payload = readPayload(envelope);
         return switch (readString(envelope, FIELD_TYPE)) {
-            case TYPE_HANDSHAKE_REQUEST -> readHandshakeRequest(payload);
+            case TYPE_HANDSHAKE_REQUEST -> {
+                DDRemoteDamHandshakeRequest hello = readHandshakeRequest(payload);
+                DDRemoteDamSecret damSecret = readDamSecret(payload);
+                yield damSecret == null ? hello : new DDRemoteDamRegistrationRequest.Hello(hello, damSecret);
+            }
             case TYPE_RECONNECT_REQUEST -> new DDRemoteDamRegistrationRequest.Resume(
                 readString(payload, FIELD_DAM_SESSION_ID),
                 new DDRemoteDamReconnectSecret(readString(payload, FIELD_RECONNECT_SECRET)),
-                new DDRemoteDamReconnectSecret(readString(payload, FIELD_NEXT_RECONNECT_SECRET)));
+                new DDRemoteDamReconnectSecret(readString(payload, FIELD_NEXT_RECONNECT_SECRET)),
+                readDamSecret(payload)
+            );
             default -> throw new IllegalArgumentException("Expected a registration request");
         };
+    }
+
+    @Nullable
+    private static DDRemoteDamSecret readDamSecret(@NotNull JsonObject payload) {
+        return payload.has(FIELD_DAM_SECRET) ? new DDRemoteDamSecret(readString(payload, FIELD_DAM_SECRET)) : null;
     }
 
     @NotNull
