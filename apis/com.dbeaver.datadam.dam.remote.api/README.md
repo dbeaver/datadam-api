@@ -62,12 +62,15 @@ and sends `resume`. Its payload has three fields:
 Each secret is 32 random bytes encoded as unpadded URL-safe Base64. Remote Dam verifies the account, user,
 and current secret before replacing the WebSocket and storing only the hash of the next secret. Its `ready` response
 keeps the same `damSessionId` and does not include a secret.
-Remote Dam discards the stored hash on normal close and retains it for up to five minutes after a connection loss.
+Remote Dam discards the stored hash on normal close. A disconnected session can be resumed for five minutes.
 
 DBeaver keeps both secrets until it receives `ready`. If the response is lost, DBeaver retries the same pair.
 If the server rejects that retry with close code `4410` (`RESUME_REJECTED`), DBeaver makes another `resume`
 with the proposed secret as the current secret and generates a fresh next secret. If that attempt is rejected,
-DBeaver stops rather than automatically falling back to `hello`. Reconnecting does not replay pending RPC calls.
+DBeaver stops rather than automatically falling back to `hello`. A temporary server failure (`1011`) instead
+retries `resume` with backoff. On `4411` (`RESUME_EXPIRED`), the server has verified the owner and secret but the
+session has expired; DBeaver discards the credentials and starts a new session with `hello`.
+Reconnecting does not replay pending RPC calls.
 
 `DDRemoteDamSessionInfo` contains `appDeploymentId`, `appInstanceId`, `damSessionId`, and the handshake settings snapshot.
 Transport identity uses only the three session identifiers; updated settings do not replace a physical session.
