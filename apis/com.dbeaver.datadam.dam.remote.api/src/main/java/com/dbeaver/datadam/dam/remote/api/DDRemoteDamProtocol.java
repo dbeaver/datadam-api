@@ -21,7 +21,6 @@ import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeRequest;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeResponse;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamPayload;
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamReconnectSecret;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamRegistrationRequest;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSecret;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionRequest;
@@ -65,8 +64,6 @@ public final class DDRemoteDamProtocol {
     private static final String FIELD_SUGGESTED_NAME = "suggestedName";
     private static final String FIELD_DAM_SESSION_ID = "damSessionId";
     private static final String FIELD_DAM_SECRET = "damSecret";
-    private static final String FIELD_RECONNECT_SECRET = "reconnectSecret";
-    private static final String FIELD_NEXT_RECONNECT_SECRET = "nextReconnectSecret";
 
     private DDRemoteDamProtocol() {
     }
@@ -159,12 +156,7 @@ public final class DDRemoteDamProtocol {
     public static String encodeReconnectRequest(@NotNull DDRemoteDamRegistrationRequest.Resume request) {
         JsonObject payload = new JsonObject();
         payload.addProperty(FIELD_DAM_SESSION_ID, request.damSessionId());
-        payload.addProperty(FIELD_RECONNECT_SECRET, request.reconnectSecret().value());
-        payload.addProperty(FIELD_NEXT_RECONNECT_SECRET, request.nextReconnectSecret().value());
-        DDRemoteDamSecret damSecret = request.damSecret();
-        if (damSecret != null) {
-            payload.addProperty(FIELD_DAM_SECRET, damSecret.value());
-        }
+        payload.addProperty(FIELD_DAM_SECRET, request.damSecret().value());
         return envelope(TYPE_RECONNECT_REQUEST, payload).toString();
     }
 
@@ -183,28 +175,27 @@ public final class DDRemoteDamProtocol {
         return switch (readString(envelope, FIELD_TYPE)) {
             case TYPE_HANDSHAKE_REQUEST -> {
                 DDRemoteDamHandshakeRequest hello = readHandshakeRequest(payload);
-                DDRemoteDamSecret damSecret = readDamSecret(payload);
-                yield damSecret == null ? hello : new DDRemoteDamRegistrationRequest.Hello(hello, damSecret);
+                yield payload.has(FIELD_DAM_SECRET)
+                    ? new DDRemoteDamRegistrationRequest.Hello(hello, readDamSecret(payload))
+                    : hello;
             }
             case TYPE_RECONNECT_REQUEST -> new DDRemoteDamRegistrationRequest.Resume(
                 readString(payload, FIELD_DAM_SESSION_ID),
-                new DDRemoteDamReconnectSecret(readString(payload, FIELD_RECONNECT_SECRET)),
-                new DDRemoteDamReconnectSecret(readString(payload, FIELD_NEXT_RECONNECT_SECRET)),
                 readDamSecret(payload)
             );
             default -> throw new IllegalArgumentException("Expected a registration request");
         };
     }
 
-    @Nullable
+    @NotNull
     private static DDRemoteDamSecret readDamSecret(@NotNull JsonObject payload) {
-        return payload.has(FIELD_DAM_SECRET) ? new DDRemoteDamSecret(readString(payload, FIELD_DAM_SECRET)) : null;
+        return new DDRemoteDamSecret(readString(payload, FIELD_DAM_SECRET));
     }
 
     @NotNull
     private static DDRemoteDamHandshakeRequest readHandshakeRequest(@NotNull JsonObject payload) {
-        if (payload.has(FIELD_DAM_SESSION_ID) || payload.has(FIELD_RECONNECT_SECRET) || payload.has(FIELD_NEXT_RECONNECT_SECRET)) {
-            throw new IllegalArgumentException("Reconnect credentials require a resume request");
+        if (payload.has(FIELD_DAM_SESSION_ID)) {
+            throw new IllegalArgumentException("Dam session ID requires a resume request");
         }
         return new DDRemoteDamHandshakeRequest(
             readString(payload, FIELD_APP_DEPLOYMENT_ID),
@@ -225,9 +216,6 @@ public final class DDRemoteDamProtocol {
         payload.add("settings", new Gson().toJsonTree(ready.settings()));
         if (ready.authenticationRefresh()) {
             payload.addProperty("authenticationRefresh", true);
-        }
-        if (ready.reconnectSecret() != null) {
-            payload.addProperty(FIELD_RECONNECT_SECRET, ready.reconnectSecret().value());
         }
         return envelope(TYPE_HANDSHAKE_RESPONSE, payload).toString();
     }
@@ -250,9 +238,7 @@ public final class DDRemoteDamProtocol {
             throw new IllegalArgumentException("Expected an authenticationRefresh boolean");
         }
         return new DDRemoteDamHandshakeResponse(readString(payload, FIELD_DAM_SESSION_ID), settings,
-            authenticationRefresh != null && authenticationRefresh.getAsBoolean(),
-            payload.has(FIELD_RECONNECT_SECRET)
-                ? new DDRemoteDamReconnectSecret(readString(payload, FIELD_RECONNECT_SECRET)) : null);
+            authenticationRefresh != null && authenticationRefresh.getAsBoolean());
     }
 
     @NotNull

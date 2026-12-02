@@ -17,22 +17,14 @@
 package com.dbeaver.datadam.dam.remote.api.model;
 
 import org.jkiss.code.NotNull;
-import org.jkiss.code.Nullable;
 
 import java.util.Objects;
 
 public record DDRemoteDamHandshakeResponse(
     @NotNull String damSessionId,
     @NotNull DDRemoteDamSettings settings,
-    boolean authenticationRefresh,
-    @Nullable DDRemoteDamReconnectSecret reconnectSecret
+    boolean authenticationRefresh
 ) {
-    public DDRemoteDamHandshakeResponse(
-        @NotNull String damSessionId, @NotNull DDRemoteDamSettings settings, boolean authenticationRefresh
-    ) {
-        this(damSessionId, settings, authenticationRefresh, null);
-    }
-
     public DDRemoteDamHandshakeResponse(@NotNull String damSessionId, @NotNull DDRemoteDamSettings settings) {
         this(damSessionId, settings, false);
     }

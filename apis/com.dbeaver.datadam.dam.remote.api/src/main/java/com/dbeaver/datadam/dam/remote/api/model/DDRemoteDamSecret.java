@@ -17,12 +17,24 @@
 package com.dbeaver.datadam.dam.remote.api.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+
+import java.util.Base64;
+import java.util.regex.Pattern;
 
 public record DDRemoteDamSecret(@NotNull String value) {
+    private static final Pattern ENCODED = Pattern.compile("[A-Za-z0-9_-]{43}");
+    private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
+
     public DDRemoteDamSecret {
-        if (!DDRemoteDamReconnectSecret.isCanonicalEncoding(value)) {
+        if (!isCanonicalEncoding(value)) {
             throw new IllegalArgumentException("Invalid Dam secret");
         }
+    }
+
+    private static boolean isCanonicalEncoding(@Nullable String value) {
+        return value != null && ENCODED.matcher(value).matches()
+            && ENCODER.encodeToString(Base64.getUrlDecoder().decode(value)).equals(value);
     }
 
     @Override

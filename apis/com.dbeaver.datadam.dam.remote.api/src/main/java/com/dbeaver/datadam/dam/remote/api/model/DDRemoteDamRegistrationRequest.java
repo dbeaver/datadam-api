@@ -17,7 +17,6 @@
 package com.dbeaver.datadam.dam.remote.api.model;
 
 import org.jkiss.code.NotNull;
-import org.jkiss.code.Nullable;
 
 import java.util.Objects;
 
@@ -36,26 +35,12 @@ public sealed interface DDRemoteDamRegistrationRequest
 
     record Resume(
         @NotNull String damSessionId,
-        @NotNull DDRemoteDamReconnectSecret reconnectSecret,
-        @NotNull DDRemoteDamReconnectSecret nextReconnectSecret,
-        @Nullable DDRemoteDamSecret damSecret
+        @NotNull DDRemoteDamSecret damSecret
     ) implements DDRemoteDamRegistrationRequest {
         static final int MAX_SESSION_ID_LENGTH = 256;
 
-        public Resume(
-            @NotNull String damSessionId,
-            @NotNull DDRemoteDamReconnectSecret reconnectSecret,
-            @NotNull DDRemoteDamReconnectSecret nextReconnectSecret
-        ) {
-            this(damSessionId, reconnectSecret, nextReconnectSecret, null);
-        }
-
         public Resume {
-            Objects.requireNonNull(reconnectSecret);
-            Objects.requireNonNull(nextReconnectSecret);
-            if (reconnectSecret.equals(nextReconnectSecret)) {
-                throw new IllegalArgumentException("The next reconnect secret must be different");
-            }
+            Objects.requireNonNull(damSecret);
             DDRemoteDamMessage.requireText(damSessionId, "damSessionId");
             if (damSessionId.length() > MAX_SESSION_ID_LENGTH) {
                 throw new IllegalArgumentException("Dam session ID is too long");

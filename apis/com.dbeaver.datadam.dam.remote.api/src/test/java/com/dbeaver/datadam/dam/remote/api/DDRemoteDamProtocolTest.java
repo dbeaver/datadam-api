@@ -23,7 +23,6 @@ import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamAuthenticationRequest
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeRequest;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamHandshakeResponse;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamReconnectSecret;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamRegistrationRequest;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSecret;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
@@ -169,45 +168,29 @@ class DDRemoteDamProtocolTest {
     }
 
     @Test
-    void distinguishesNewRegistrationsFromReconnectAndRedactsTheSecret() {
-        var hello = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "1", "Work Dam");
-        var secret = DDRemoteDamReconnectSecret.fromBytes(new byte[DDRemoteDamReconnectSecret.BYTE_LENGTH]);
-        var nextSecret = new DDRemoteDamReconnectSecret("B" + "A".repeat(42));
-        var ready = new DDRemoteDamHandshakeResponse("session-1", DDRemoteDamSettings.EMPTY, true, secret);
-        var resume = new DDRemoteDamRegistrationRequest.Resume(ready.damSessionId(), secret, nextSecret);
-        String encodedResume = DDRemoteDamProtocol.encodeReconnectRequest(resume);
-        var payload = JsonParser.parseString(encodedResume).getAsJsonObject().getAsJsonObject("payload");
-
-        assertEquals(hello, DDRemoteDamProtocol.decodeRegistrationRequest(DDRemoteDamProtocol.encodeHandshakeRequest(hello)));
-        assertEquals(ready, DDRemoteDamProtocol.decodeHandshakeResponse(DDRemoteDamProtocol.encodeHandshakeResponse(ready)));
-        assertEquals(Set.of("damSessionId", "reconnectSecret", "nextReconnectSecret"), payload.keySet());
-        assertEquals(resume, DDRemoteDamProtocol.decodeRegistrationRequest(encodedResume));
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeRequest(encodedResume));
-        assertFalse(ready.toString().contains(secret.value()));
-        assertFalse(resume.toString().contains(secret.value()));
-        assertFalse(resume.toString().contains(nextSecret.value()));
-    }
-
-    @Test
     void carriesThePermanentDamSecretOnlyOnRegistrationRequests() {
         var metadata = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "1", "Work Dam");
         var damSecret = new DDRemoteDamSecret("C" + "A".repeat(42));
-        var reconnectSecret = DDRemoteDamReconnectSecret.fromBytes(new byte[DDRemoteDamReconnectSecret.BYTE_LENGTH]);
-        var nextReconnectSecret = new DDRemoteDamReconnectSecret("B" + "A".repeat(42));
         var hello = new DDRemoteDamRegistrationRequest.Hello(metadata, damSecret);
-        var resume = new DDRemoteDamRegistrationRequest.Resume("session-1", reconnectSecret, nextReconnectSecret, damSecret);
-        var ready = new DDRemoteDamHandshakeResponse("session-1", DDRemoteDamSettings.EMPTY, true, reconnectSecret);
+        var ready = new DDRemoteDamHandshakeResponse("session-1", DDRemoteDamSettings.EMPTY, true);
+        var resume = new DDRemoteDamRegistrationRequest.Resume(ready.damSessionId(), damSecret);
         String encodedHello = DDRemoteDamProtocol.encodeHandshakeRequest(metadata, damSecret);
         String encodedResume = DDRemoteDamProtocol.encodeReconnectRequest(resume);
+        String encodedReady = DDRemoteDamProtocol.encodeHandshakeResponse(ready);
 
-        for (String registration : List.of(encodedHello, encodedResume)) {
-            var payload = JsonParser.parseString(registration).getAsJsonObject().getAsJsonObject("payload");
-            assertEquals(damSecret.value(), payload.get("damSecret").getAsString());
-        }
+        var helloPayload = JsonParser.parseString(encodedHello).getAsJsonObject().getAsJsonObject("payload");
+        assertEquals(damSecret.value(), helloPayload.get("damSecret").getAsString());
+        assertEquals(JsonParser.parseString("""
+            {"type":"resume","payload":{"damSessionId":"session-1","damSecret":"%s"}}
+            """.formatted(damSecret.value())), JsonParser.parseString(encodedResume));
+        var readyPayload = JsonParser.parseString(encodedReady).getAsJsonObject().getAsJsonObject("payload");
+        assertEquals(Set.of("damSessionId", "settings", "authenticationRefresh"), readyPayload.keySet());
+        assertEquals(metadata, DDRemoteDamProtocol.decodeRegistrationRequest(DDRemoteDamProtocol.encodeHandshakeRequest(metadata)));
         assertEquals(hello, DDRemoteDamProtocol.decodeRegistrationRequest(encodedHello));
         assertEquals(resume, DDRemoteDamProtocol.decodeRegistrationRequest(encodedResume));
+        assertEquals(ready, DDRemoteDamProtocol.decodeHandshakeResponse(encodedReady));
         assertEquals(metadata, DDRemoteDamProtocol.decodeHandshakeRequest(encodedHello));
-        assertFalse(DDRemoteDamProtocol.encodeHandshakeResponse(ready).contains("damSecret"));
+        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeRequest(encodedResume));
         assertFalse(damSecret.toString().contains(damSecret.value()));
         assertFalse(hello.toString().contains(damSecret.value()));
         assertFalse(resume.toString().contains(damSecret.value()));
@@ -216,9 +199,7 @@ class DDRemoteDamProtocolTest {
     @Test
     void rejectsMalformedDamSecretsWhenDecodingRegistrationRequests() {
         var metadata = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "1");
-        var reconnectSecret = DDRemoteDamReconnectSecret.fromBytes(new byte[DDRemoteDamReconnectSecret.BYTE_LENGTH]);
-        var nextReconnectSecret = new DDRemoteDamReconnectSecret("B" + "A".repeat(42));
-        var resume = new DDRemoteDamRegistrationRequest.Resume("session-1", reconnectSecret, nextReconnectSecret);
+        var resume = new DDRemoteDamRegistrationRequest.Resume("session-1", new DDRemoteDamSecret("A".repeat(43)));
         var helloFrame = JsonParser.parseString(DDRemoteDamProtocol.encodeHandshakeRequest(metadata)).getAsJsonObject();
         var resumeFrame = JsonParser.parseString(DDRemoteDamProtocol.encodeReconnectRequest(resume)).getAsJsonObject();
 
@@ -233,31 +214,19 @@ class DDRemoteDamProtocolTest {
     }
 
     @Test
-    void rejectsMissingOrInvalidReconnectCredentials() {
-        var hello = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "1");
-        var secret = DDRemoteDamReconnectSecret.fromBytes(new byte[DDRemoteDamReconnectSecret.BYTE_LENGTH]);
-        var nextSecret = new DDRemoteDamReconnectSecret("B" + "A".repeat(42));
-        var resume = new DDRemoteDamRegistrationRequest.Resume("session-1", secret, nextSecret);
+    void rejectsIncompleteResumeRequestsAndInvalidSessionIds() {
+        var resume = new DDRemoteDamRegistrationRequest.Resume("session-1", new DDRemoteDamSecret("A".repeat(43)));
         var frame = JsonParser.parseString(DDRemoteDamProtocol.encodeReconnectRequest(resume)).getAsJsonObject();
-        var payload = frame.getAsJsonObject("payload");
-
-        var helloFrame = JsonParser.parseString(DDRemoteDamProtocol.encodeHandshakeRequest(hello)).getAsJsonObject();
-        helloFrame.getAsJsonObject("payload").addProperty("reconnectSecret", secret.value());
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(helloFrame.toString()));
-        payload.remove("damSessionId");
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(frame.toString()));
-        payload.addProperty("damSessionId", "session-1");
-        payload.remove("reconnectSecret");
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(frame.toString()));
-        for (String value : List.of("too-short", secret.value() + "=", "A".repeat(42) + "B", "!".repeat(43))) {
-            payload.addProperty("reconnectSecret", value);
+        for (String field : List.of("damSessionId", "damSecret")) {
+            JsonObject missing = frame.deepCopy();
+            missing.getAsJsonObject("payload").remove(field);
+            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(missing.toString()));
+        }
+        for (String value : List.of("null", "42", "\" \"", "\"" + "s".repeat(257) + "\"")) {
+            frame.getAsJsonObject("payload").add("damSessionId", JsonParser.parseString(value));
             assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(frame.toString()));
         }
-        payload.addProperty("reconnectSecret", secret.value());
-        payload.remove("nextReconnectSecret");
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(frame.toString()));
-        payload.addProperty("nextReconnectSecret", secret.value());
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(frame.toString()));
+        assertThrows(NullPointerException.class, () -> new DDRemoteDamRegistrationRequest.Resume("session-1", null));
     }
 
     @Test
