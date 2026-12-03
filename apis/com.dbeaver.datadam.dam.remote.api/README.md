@@ -9,7 +9,7 @@ See [Messaging](MESSAGING.md) for the neutral request/reply and typed RPC contra
 
 ## Session identity and handshake
 
-The WebSocket handshake sends `DDRemoteDamHandshakeRequest` with `appDeploymentId`, `appInstanceId`, `workspaceId`,
+`DDRemoteDamHandshakeRequest` holds `hello` metadata: `appDeploymentId`, `appInstanceId`, `workspaceId`,
 `clientDamId`, `product`, and `version`, in that constructor order. All six fields are mandatory.
 An optional seventh field, `suggestedName`, proposes an initial display name. The six-argument constructor and
 requests without this field remain supported; null means no suggestion and is omitted from encoded requests.
@@ -17,18 +17,31 @@ When supplied, the name uses the same normalization and 256-Unicode-code-point l
 blank, non-string, and oversized values are rejected.
 `DDRemoteDamHandshakeResponse` returns the assigned `damSessionId` and `DDRemoteDamSettings`, containing immutable
 `account` and `dam` string maps. Its required `accountId` is verified by the server.
+The optional `authenticationRefresh` flag advertises in-place token renewal.
 The desktop applies the settings snapshot before registering settings-dependent services and registers
 `service.desktop.DDRemoteDamSettingsService` (`dbeaver.dam.settings`) for subsequent complete snapshots. A missing
 settings field from an older broker produces empty maps; MCP remains disabled until explicitly enabled for the DAM.
 Setting keys are declared in `DDRemoteDamSettingKeys`. Settings reads and writes use Account GraphQL.
-Wire control types remain
-`hello` and `ready`, and the WebSocket path remains `/ws`. Control messages have `type` and an object `payload`;
-application messages additionally have `topic`. Application messages may use any nonblank type, including the control
-type names.
+The WebSocket path is `/ws`. DBeaver sends `hello` to start a session, `resume` to reconnect to a session,
+and `authenticate` to renew the access token on an open connection. The server replies to `hello` or `resume` with
+`ready`. Control messages have `type` and an object `payload`; application messages additionally have `topic` and
+may use any nonblank type, including the control type names.
+
+DBeaver includes the permanent `damSecret` in `hello` and reuses it for the same Dam in subsequent `hello` and `resume`
+requests. `DDRemoteDamSecret` represents 32 random bytes encoded as canonical unpadded URL-safe Base64.
+`encodeHandshakeRequest(metadata, damSecret)` adds the credential to `hello`, and `decodeRegistrationRequest` returns
+`DDRemoteDamRegistrationRequest.Hello` for that frame. The original encoder and registration decoder still support the
+legacy form without `damSecret`; `decodeHandshakeRequest` returns only metadata regardless of the credential field.
+The server requires the credential and uses the authenticated account and user to find the caller's Dam.
+An existing registration requires the same credential. `ready` never includes a secret.
+
+The server closes a rejected `hello` before `ready` with WebSocket code `4412` (`DAM_REGISTRATION_REJECTED`) when the
+Dam credential is missing or the caller's existing registration does not accept it. The code does not distinguish
+these cases.
 
 If registration of a new Dam exceeds the account limit, the server closes the connection before `ready` with
 WebSocket code `4409` (`REGISTRATION_LIMIT_EXCEEDED`) and a displayable reason. Clients should not automatically
-retry this rejection. Other close codes retain their existing behavior.
+retry this rejection.
 
 `DDRemoteDamMessage` takes defensive payload snapshots.
 
@@ -37,46 +50,71 @@ and oversized values are rejected.
 
 `clientDamId` is a required nonblank string of at most 2048 characters, using only the URL-safe Base64 alphabet
 `[A-Za-z0-9_-]+`, without padding. The shared bound is `DDRemoteDamHandshakeRequest.MAX_CLIENT_DAM_ID_LENGTH`.
-Missing, null, blank, non-string, oversized, and non-alphabet values are rejected; there is no default or legacy hello
-variant. Desktop generates this value as unpadded URL-safe Base64 of the UTF-8 bytes of
+Missing, null, blank, non-string, oversized, and non-alphabet values are rejected; there is no fallback identifier.
+Desktop generates this value as unpadded URL-safe Base64 of the UTF-8 bytes of
 `workspaceId + ':' + lowercase hexadecimal MAC address`. Generation belongs to Desktop; the API and server treat the
 encoded identifier as opaque and do not decode or interpret it.
 
-Stable DAM identity is the authenticated `accountId` together with `clientDamId`. Desktop reconnects and process restarts
-preserve that identity while the workspace and MAC address remain the same. `appInstanceId` identifies a process lifetime
-and changes when Desktop restarts. `damSessionId` identifies one WebSocket transport session and changes on reconnect.
-Reconnects supersede the previous connection for the same account, client DAM identity and application instance.
-Different application instances can have independent connections to the same DAM.
+A Dam is identified by the authenticated account and user together with `clientDamId`. Two users of the same account
+on the same workspace get separate Dams even if they send the same `clientDamId`. The first authenticated registration
+matching a legacy Dam with neither an owner nor a credential binds it to the caller and preserves its `damId`, name,
+settings, and history.
+
+Desktop reconnects and process restarts preserve the Dam identity for the same account, user, workspace, and MAC address.
+`appInstanceId` identifies a process lifetime and changes when Desktop restarts. `damSessionId` identifies a session,
+not an individual WebSocket connection. Each accepted `hello` creates a new session ID and cannot replace an open
+session. Different application instances can have independent sessions for the same Dam.
+
+### Reconnecting to a session
+
+After `hello`, `ready` contains a new `damSessionId`. After a connection loss, DBeaver opens a new authenticated
+WebSocket and sends `resume` (`DDRemoteDamRegistrationRequest.Resume`) with two required payload fields:
+
+| Field | Meaning |
+| --- | --- |
+| `damSessionId` | The ID returned in the initial `ready`. |
+| `damSecret` | The permanent credential sent in `hello`. |
+
+Remote Dam verifies the session owner's account and user and the permanent Dam credential before replacing the WebSocket.
+Its `ready` response keeps the same `damSessionId`. The credential does not rotate, so a retry uses the same ID and secret.
+The settled connection generation is nonsecret server-side state that tracks which connection owns the session.
+It is never sent on the wire. A disconnected session can be resumed for five minutes.
+
+Missing or malformed `resume` fields use close code `1007` (`BAD_DATA`). Owner or credential mismatches in a well-formed
+request use `4410` (`RESUME_REJECTED`); DBeaver stops rather than automatically falling back to `hello`.
+A temporary server failure (`1011`) allows retrying `resume` with backoff. On `4411` (`RESUME_EXPIRED`), the server
+has verified the owner and credential, but the session has expired; DBeaver starts a new session with `hello` using
+the same permanent credential. Reconnecting does not replay pending RPC calls.
 
 `DDRemoteDamSessionInfo` contains the verified `accountId`, `appDeploymentId`, `appInstanceId`, `damSessionId`,
 and the handshake settings snapshot. Transport identity includes the account and the three session identifiers;
 updated settings do not replace a physical session.
 `DDRemoteDamSession` adds `product` and `version` for registry presentation. All fields are nonblank strings.
-Concurrent sessions may share deployment and instance IDs when their account or client DAM identity differs; consumers
-must use `damSessionId` to distinguish transport sessions. Deployment ID, product, and version are peer-supplied metadata, not
-authenticated identity or authorization claims; changing them does not create a new persistent DAM identity.
+Concurrent sessions may share deployment and instance IDs across different accounts, owners, or client Dam IDs.
+Consumers must use `damSessionId` to distinguish transport sessions. Deployment ID, product, and version are
+peer-supplied metadata, not authenticated identity or authorization claims; changing them does not create a new Dam.
 
-## Persisted DAMs and the Account API
+## Persisted Dams and the Account API
 
-DAM lists, details, history, traffic, and display names are available through the authenticated Account GraphQL API.
-These account-scoped snapshots are distinct from live transport sessions used for messaging and RPC.
+The authenticated Account GraphQL API exposes lists, details, history, traffic, and display names for Dams owned
+by the caller. These snapshots are distinct from live transport sessions used for messaging and RPC.
 
 The public Account operations remain:
 
-- `connectedRemoteDams`: persistent DAM identities, including offline DAMs.
-- `connectedRemoteDam(damId)`: account-scoped details and session history using the technical DAM UUID.
-- `connectedRemoteDamByClientId(clientDamId)`: lookup by stable client identity within the authenticated account.
+- `connectedRemoteDams`: the caller's registered Dams, including offline Dams.
+- `connectedRemoteDam(damId)`: details and session history for an owned Dam using its technical UUID.
+- `connectedRemoteDamByClientId(clientDamId)`: lookup by client ID within the authenticated account and owner.
 - `renameConnectedRemoteDamByClientId(clientDamId, damName)`: update only the display name, returning updated metadata
-  or null for a missing or foreign DAM, without creating a record.
-- `connectedRemoteDamAccountTraffic`: cumulative account traffic and per-DAM totals.
-- `connectedRemoteDamTraffic(damId)`: DAM total and per-session counters, or null for a missing or foreign DAM.
+  or null for a missing or foreign Dam, without creating a record.
+- `connectedRemoteDamAccountTraffic`: cumulative traffic for the caller's Dams in the account, including per-Dam totals.
+- `connectedRemoteDamTraffic(damId)`: Dam total and per-session counters, or null for a missing or foreign Dam.
 
-Account derives the account from the authenticated user and enforces authorization. Renaming requires `REMOTE_DAM_MANAGE`.
-Names are normalized, limited to 256 Unicode code points, and do not need to be unique. DAMs without a client ID
+Account derives both the account and owner from the authenticated user. Renaming requires ownership and `REMOTE_DAM_MANAGE`.
+Names are normalized, limited to 256 Unicode code points, and do not need to be unique. Dams without a client ID
 cannot be renamed. A lookup can return null until the DAM appears in the Account snapshot.
 
 Registration persistence may apply `suggestedName` only when the stored name is unset or equals the stored
-deployment ID. Other saved names are preserved. Persistence is asynchronous and does not gate the `ready` response.
+deployment ID. Other saved names are preserved.
 Initial naming is part of registration and does not send a separate notification or require a follow-up request.
 Later manual renames still use Account GraphQL. Servers without registration naming support may ignore the suggestion.
 
@@ -102,8 +140,7 @@ validation, and constructor compatibility for unnamed records. These models do n
   no legacy values are fabricated. `connectedAt` is the connection instant. `endedAt` is null while online and otherwise
   is the effective close, supersession, or session-expiry instant. `durationSeconds` is a nonnegative whole-second duration
   from connection to the effective end, or to the snapshot time while online.
-- Account traffic totals also include authenticated connections that did not register a persistent DAM.
-  Traffic counters are nonnegative 64-bit byte counts, cumulative for the returned account, DAM, or session scope.
+- Traffic counters are nonnegative 64-bit byte counts, cumulative for the returned scope.
   They count WebSocket frame bytes, including control frames and frame headers, but exclude HTTP upgrade, TLS, and
   lower-layer overhead. These statistics are for monitoring, not billing.
 - Account snapshots can lag transport changes and live traffic; use the ready channel for messaging rather than treating
