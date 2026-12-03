@@ -32,12 +32,12 @@ requests. `DDRemoteDamSecret` represents 32 random bytes encoded as canonical un
 `encodeHandshakeRequest(metadata, damSecret)` adds the credential to `hello`, and `decodeRegistrationRequest` returns
 `DDRemoteDamRegistrationRequest.Hello` for that frame. The original encoder and registration decoder still support the
 legacy form without `damSecret`; `decodeHandshakeRequest` returns only metadata regardless of the credential field.
-The server requires the credential and binds a new Dam to the authenticated account and user. For an existing Dam,
-the server verifies both the owner and the permanent credential. `ready` never includes a secret.
+The server requires the credential and uses the authenticated account and user to find the caller's Dam.
+An existing registration requires the same credential. `ready` never includes a secret.
 
 The server closes a rejected `hello` before `ready` with WebSocket code `4412` (`DAM_REGISTRATION_REJECTED`) when the
-Dam credential is missing, a well-formed credential does not match, or the authenticated account or user does not
-match the owner. The code does not distinguish these cases.
+Dam credential is missing or the caller's existing registration does not accept it. The code does not distinguish
+these cases.
 
 If registration of a new Dam exceeds the account limit, the server closes the connection before `ready` with
 WebSocket code `4409` (`REGISTRATION_LIMIT_EXCEEDED`) and a displayable reason. Clients should not automatically
@@ -55,11 +55,15 @@ Desktop generates this value as unpadded URL-safe Base64 of the UTF-8 bytes of
 `workspaceId + ':' + lowercase hexadecimal MAC address`. Generation belongs to Desktop; the API and server treat the
 encoded identifier as opaque and do not decode or interpret it.
 
-Stable Dam identity is the authenticated `accountId` together with `clientDamId`. Desktop reconnects and process restarts
-preserve that identity while the workspace and MAC address remain the same. `appInstanceId` identifies a process lifetime
-and changes when Desktop restarts. `damSessionId` identifies a session, not an individual WebSocket connection.
-Each accepted `hello` creates a new session ID and cannot replace an open session. Different application instances
-can have independent sessions for the same Dam.
+A Dam is identified by the authenticated account and user together with `clientDamId`. Two users of the same account
+on the same workspace get separate Dams even if they send the same `clientDamId`. The first authenticated registration
+matching a legacy Dam with neither an owner nor a credential binds it to the caller and preserves its `damId`, name,
+settings, and history.
+
+Desktop reconnects and process restarts preserve the Dam identity for the same account, user, workspace, and MAC address.
+`appInstanceId` identifies a process lifetime and changes when Desktop restarts. `damSessionId` identifies a session,
+not an individual WebSocket connection. Each accepted `hello` creates a new session ID and cannot replace an open
+session. Different application instances can have independent sessions for the same Dam.
 
 ### Reconnecting to a session
 
@@ -86,27 +90,27 @@ the same permanent credential. Reconnecting does not replay pending RPC calls.
 and the handshake settings snapshot. Transport identity includes the account and the three session identifiers;
 updated settings do not replace a physical session.
 `DDRemoteDamSession` adds `product` and `version` for registry presentation. All fields are nonblank strings.
-Concurrent sessions may share deployment and instance IDs when their account or client DAM identity differs; consumers
-must use `damSessionId` to distinguish transport sessions. Deployment ID, product, and version are peer-supplied metadata, not
-authenticated identity or authorization claims; changing them does not create a new persistent DAM identity.
+Concurrent sessions may share deployment and instance IDs across different accounts, owners, or client Dam IDs.
+Consumers must use `damSessionId` to distinguish transport sessions. Deployment ID, product, and version are
+peer-supplied metadata, not authenticated identity or authorization claims; changing them does not create a new Dam.
 
-## Persisted DAMs and the Account API
+## Persisted Dams and the Account API
 
-DAM lists, details, history, traffic, and display names are available through the authenticated Account GraphQL API.
-These account-scoped snapshots are distinct from live transport sessions used for messaging and RPC.
+The authenticated Account GraphQL API exposes lists, details, history, traffic, and display names for Dams owned
+by the caller. These snapshots are distinct from live transport sessions used for messaging and RPC.
 
 The public Account operations remain:
 
-- `connectedRemoteDams`: persistent DAM identities, including offline DAMs.
-- `connectedRemoteDam(damId)`: account-scoped details and session history using the technical DAM UUID.
-- `connectedRemoteDamByClientId(clientDamId)`: lookup by stable client identity within the authenticated account.
+- `connectedRemoteDams`: the caller's registered Dams, including offline Dams.
+- `connectedRemoteDam(damId)`: details and session history for an owned Dam using its technical UUID.
+- `connectedRemoteDamByClientId(clientDamId)`: lookup by client ID within the authenticated account and owner.
 - `renameConnectedRemoteDamByClientId(clientDamId, damName)`: update only the display name, returning updated metadata
-  or null for a missing or foreign DAM, without creating a record.
-- `connectedRemoteDamAccountTraffic`: cumulative account traffic and per-DAM totals.
-- `connectedRemoteDamTraffic(damId)`: DAM total and per-session counters, or null for a missing or foreign DAM.
+  or null for a missing or foreign Dam, without creating a record.
+- `connectedRemoteDamAccountTraffic`: cumulative traffic for the caller's Dams in the account, including per-Dam totals.
+- `connectedRemoteDamTraffic(damId)`: Dam total and per-session counters, or null for a missing or foreign Dam.
 
-Account derives the account from the authenticated user and enforces authorization. Renaming requires `REMOTE_DAM_MANAGE`.
-Names are normalized, limited to 256 Unicode code points, and do not need to be unique. DAMs without a client ID
+Account derives both the account and owner from the authenticated user. Renaming requires ownership and `REMOTE_DAM_MANAGE`.
+Names are normalized, limited to 256 Unicode code points, and do not need to be unique. Dams without a client ID
 cannot be renamed. A lookup can return null until the DAM appears in the Account snapshot.
 
 Registration persistence may apply `suggestedName` only when the stored name is unset or equals the stored
@@ -136,8 +140,7 @@ validation, and constructor compatibility for unnamed records. These models do n
   no legacy values are fabricated. `connectedAt` is the connection instant. `endedAt` is null while online and otherwise
   is the effective close, supersession, or session-expiry instant. `durationSeconds` is a nonnegative whole-second duration
   from connection to the effective end, or to the snapshot time while online.
-- Account traffic totals also include authenticated connections that did not register a persistent DAM.
-  Traffic counters are nonnegative 64-bit byte counts, cumulative for the returned account, DAM, or session scope.
+- Traffic counters are nonnegative 64-bit byte counts, cumulative for the returned scope.
   They count WebSocket frame bytes, including control frames and frame headers, but exclude HTTP upgrade, TLS, and
   lower-layer overhead. These statistics are for monitoring, not billing.
 - Account snapshots can lag transport changes and live traffic; use the ready channel for messaging rather than treating
