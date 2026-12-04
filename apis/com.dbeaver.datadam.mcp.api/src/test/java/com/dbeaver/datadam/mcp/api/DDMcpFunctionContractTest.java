@@ -51,6 +51,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 class DDMcpFunctionContractTest {
     @Test
@@ -63,6 +64,38 @@ class DDMcpFunctionContractTest {
     }
 
     private final Gson gson = new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
+
+    @Test
+    void responseStatusIsStableAcrossNamingPolicies() {
+        var upperCamel = new GsonBuilder().setFieldNamingPolicy(FieldNamingPolicy.UPPER_CAMEL_CASE).create();
+        var response = new DDMcpDatabaseAuthentication.Response(DDMcpDatabaseAuthentication.Status.CONNECTED, "PostgreSQL");
+        Assertions.assertEquals(response, gson.fromJson(upperCamel.toJson(response), DDMcpDatabaseAuthentication.Response.class));
+    }
+
+    @Test
+    void credentialRequestsRejectAbbreviatedChallengeIds() {
+        var request = """
+            {"functionId":"query","requestId":"1-1-1-1-1","username":"user","password":"test-password"}
+            """;
+        var error = Assertions.assertThrows(JsonParseException.class,
+            () -> gson.fromJson(request, DDMcpDatabaseAuthentication.Request.class));
+        Assertions.assertEquals("Invalid database authentication requestId", error.getMessage());
+    }
+
+    @Test
+    void boundCallsDelegateAtomicUpdatesToTheOriginalMap() {
+        Map<String, Object> args = new ConcurrentHashMap<>() {
+            @Override
+            public Object put(String key, Object value) {
+                return Assertions.fail("Atomic updates must not call put separately");
+            }
+        };
+        var bound = new DDMcpFunctionCall("query", args, "binding").arguments();
+        Assertions.assertNull(bound.putIfAbsent("limit", 10));
+        Assertions.assertEquals(10, bound.putIfAbsent("limit", 20));
+        Assertions.assertEquals(15, bound.compute("limit", (key, previous) -> ((Integer) previous) + 5));
+        Assertions.assertTrue(bound.remove("limit", 15));
+    }
 
     @Test
     void databaseAuthenticationHasItsOwnRpcContract() throws NoSuchMethodException {

@@ -29,9 +29,13 @@ import org.jkiss.code.Nullable;
 
 import java.lang.reflect.Type;
 import java.util.AbstractMap;
+import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 
 @JsonAdapter(DDMcpFunctionCall.WireAdapter.class)
 public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String, Object> arguments) {
@@ -94,6 +98,103 @@ public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String,
         @Nullable
         public Object put(@NotNull String key, @Nullable Object value) {
             return arguments.put(key, value);
+        }
+
+        @Override
+        public int size() {
+            return arguments.size();
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return arguments.isEmpty();
+        }
+
+        @Override
+        public boolean containsValue(@Nullable Object value) {
+            return arguments.containsValue(value);
+        }
+
+        @Override
+        @Nullable
+        public Object getOrDefault(@Nullable Object key, @Nullable Object defaultValue) {
+            return arguments.getOrDefault(key, defaultValue);
+        }
+
+        @Override
+        public void putAll(@NotNull Map<? extends String, ?> values) {
+            arguments.putAll(values);
+        }
+
+        @Override
+        public void clear() {
+            arguments.clear();
+        }
+
+        @Override
+        @NotNull
+        public Collection<Object> values() {
+            return arguments.values();
+        }
+
+        @Override
+        public void forEach(@NotNull BiConsumer<? super String, ? super Object> action) {
+            arguments.forEach(action);
+        }
+
+        @Override
+        public void replaceAll(@NotNull BiFunction<? super String, ? super Object, ?> function) {
+            arguments.replaceAll(function);
+        }
+
+        @Override
+        @Nullable
+        public Object putIfAbsent(@NotNull String key, @Nullable Object value) {
+            return arguments.putIfAbsent(key, value);
+        }
+
+        @Override
+        public boolean remove(@Nullable Object key, @Nullable Object value) {
+            return arguments.remove(key, value);
+        }
+
+        @Override
+        public boolean replace(@NotNull String key, @Nullable Object oldValue, @Nullable Object newValue) {
+            return arguments.replace(key, oldValue, newValue);
+        }
+
+        @Override
+        @Nullable
+        public Object replace(@NotNull String key, @Nullable Object value) {
+            return arguments.replace(key, value);
+        }
+
+        @Override
+        @Nullable
+        public Object computeIfAbsent(@NotNull String key, @NotNull Function<? super String, ?> function) {
+            return arguments.computeIfAbsent(key, function);
+        }
+
+        @Override
+        @Nullable
+        public Object computeIfPresent(
+            @NotNull String key, @NotNull BiFunction<? super String, ? super Object, ?> function
+        ) {
+            return arguments.computeIfPresent(key, function);
+        }
+
+        @Override
+        @Nullable
+        public Object compute(@NotNull String key, @NotNull BiFunction<? super String, ? super Object, ?> function) {
+            return arguments.compute(key, function);
+        }
+
+        @Override
+        @Nullable
+        public Object merge(
+            @NotNull String key, @NotNull Object value, @NotNull BiFunction<? super Object, ? super Object, ?> function
+        ) {
+            return arguments.merge(key, value, function);
         }
 
         @Override

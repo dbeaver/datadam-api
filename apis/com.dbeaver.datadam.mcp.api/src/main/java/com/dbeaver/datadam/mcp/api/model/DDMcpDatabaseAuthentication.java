@@ -64,9 +64,14 @@ public final class DDMcpDatabaseAuthentication {
                 throw new JsonParseException("Expected a database authentication request object");
             }
             var fields = json.getAsJsonObject();
+            String text = context.deserialize(fields.get("requestId"), String.class);
+            UUID requestId = text == null ? null : parseRequestId(text);
+            if (text != null && requestId == null) {
+                throw new JsonParseException("Invalid database authentication requestId");
+            }
             return new Request(
                 context.deserialize(fields.get("functionId"), String.class),
-                context.deserialize(fields.get("requestId"), UUID.class),
+                requestId,
                 context.deserialize(fields.get("username"), String.class),
                 context.deserialize(fields.get("password"), String.class)
             );
@@ -74,7 +79,7 @@ public final class DDMcpDatabaseAuthentication {
     }
 
     public record Response(
-        @NotNull Status status,
+        @SerializedName(value = "status", alternate = "Status") @NotNull Status status,
         @SerializedName(value = "connectionName", alternate = "connection_name") @Nullable String connectionName
     ) {
         public Response {
