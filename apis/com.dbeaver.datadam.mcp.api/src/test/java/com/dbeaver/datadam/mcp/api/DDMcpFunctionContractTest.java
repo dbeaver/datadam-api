@@ -19,6 +19,7 @@ package com.dbeaver.datadam.mcp.api;
 import com.dbeaver.datadam.api.base.DDExceptionRemote;
 import com.dbeaver.datadam.api.base.DDRemoteService;
 import com.dbeaver.datadam.mcp.api.exception.DDMcpFunctionException;
+import com.dbeaver.datadam.mcp.api.model.DDMcpDatabaseAuthentication;
 import com.dbeaver.datadam.mcp.api.model.DDMcpDatasource;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionCall;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionDescriptor;
@@ -42,6 +43,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 class DDMcpFunctionContractTest {
     @Test
@@ -54,6 +56,23 @@ class DDMcpFunctionContractTest {
     }
 
     private final Gson gson = new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
+
+    @Test
+    void databaseAuthenticationExtendsTheFunctionWireFormat() {
+        var call = gson.fromJson("{\"functionId\":\"query\",\"arguments\":{}}", DDMcpFunctionCall.class);
+        Assertions.assertNull(call.clientBinding());
+        var result = gson.fromJson("{\"value\":\"ok\",\"error\":false}", DDMcpFunctionResult.class);
+        Assertions.assertNull(DDMcpDatabaseAuthentication.requestId(result));
+
+        UUID id = UUID.randomUUID();
+        var challenge = new DDMcpFunctionResult(new DDMcpDatabaseAuthentication.Challenge(id), true);
+        var decoded = gson.fromJson(gson.toJson(challenge), DDMcpFunctionResult.class);
+        Assertions.assertEquals(id, DDMcpDatabaseAuthentication.requestId(decoded));
+        Assertions.assertNull(DDMcpDatabaseAuthentication.requestId(new DDMcpFunctionResult(decoded.value(), false)));
+        var request = new DDMcpDatabaseAuthentication.Request("query", id, "testUser", "testPassword");
+        Assertions.assertEquals(request, gson.fromJson(gson.toJson(request), DDMcpDatabaseAuthentication.Request.class));
+        Assertions.assertFalse(request.toString().contains("testPassword"));
+    }
 
     @Test
     void preservesTypedParametersAndOptionalDescription() {

@@ -17,8 +17,16 @@
 package com.dbeaver.datadam.mcp.api.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 import java.util.Map;
 
-public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String, Object> arguments) {
+public record DDMcpFunctionCall(
+    @NotNull String functionId,
+    @NotNull Map<String, Object> arguments,
+    @Nullable String clientBinding
+) {
+    public DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String, Object> arguments) {
+        this(functionId, arguments, null);
+    }
 }
