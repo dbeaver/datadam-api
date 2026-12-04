@@ -89,6 +89,10 @@ class DDMcpFunctionContractTest {
         var decoded = gson.fromJson(gson.toJson(challenge), DDMcpFunctionResult.class);
         Assertions.assertEquals(id, DDMcpDatabaseAuthentication.requestId(decoded));
         Assertions.assertNull(DDMcpDatabaseAuthentication.requestId(new DDMcpFunctionResult(decoded.value(), false)));
+        var malformed = gson.fromJson("""
+            {"value":{"databaseAuthenticationRequestId":"1-1-1-1-1"},"error":true}
+            """, DDMcpFunctionResult.class);
+        Assertions.assertNull(DDMcpDatabaseAuthentication.requestId(malformed));
         var request = new DDMcpDatabaseAuthentication.Request("query", id, "testUser", "testPassword");
         Assertions.assertEquals(request, gson.fromJson(gson.toJson(request), DDMcpDatabaseAuthentication.Request.class));
         Assertions.assertFalse(request.toString().contains("testPassword"));

@@ -21,6 +21,10 @@ import com.dbeaver.datadam.mcp.api.exception.DDMcpFunctionException;
 import com.dbeaver.datadam.mcp.api.model.DDMcpDatabaseAuthentication;
 import org.jkiss.code.NotNull;
 
+/**
+ * Credential submission for an MCP database authentication challenge.
+ * Relays must authorize the originating user, tool and live connection before forwarding this RPC.
+ */
 public interface DDMcpDatabaseAuthenticationService extends DDRemoteService {
     String SERVICE_ID = "dbeaver.mcp.database-authentication";
 

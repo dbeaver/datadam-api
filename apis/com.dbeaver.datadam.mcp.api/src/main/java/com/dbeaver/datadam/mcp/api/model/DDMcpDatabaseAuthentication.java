@@ -59,7 +59,8 @@ public final class DDMcpDatabaseAuthentication {
         }
         if (result.value() instanceof Map<?, ?> fields && fields.get("databaseAuthenticationRequestId") instanceof String id) {
             try {
-                return UUID.fromString(id);
+                UUID parsed = UUID.fromString(id);
+                return parsed.toString().equalsIgnoreCase(id) ? parsed : null;
             } catch (IllegalArgumentException ignored) {
                 return null;
             }
