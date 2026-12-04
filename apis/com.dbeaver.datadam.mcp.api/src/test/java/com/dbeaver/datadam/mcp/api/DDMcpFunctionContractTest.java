@@ -29,6 +29,7 @@ import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListDatasourcesResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListProjectsResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpProject;
+import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpDatabaseAuthenticationService;
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpFunctionService;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -56,6 +57,25 @@ class DDMcpFunctionContractTest {
     }
 
     private final Gson gson = new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
+
+    @Test
+    void databaseAuthenticationHasItsOwnRpcContract() throws NoSuchMethodException {
+        Assertions.assertThrows(NoSuchMethodException.class, () ->
+            DDMcpFunctionService.class.getMethod("authenticateDatabase", DDMcpDatabaseAuthentication.Request.class));
+        Assertions.assertNotEquals(DDMcpFunctionService.SERVICE_ID, DDMcpDatabaseAuthenticationService.SERVICE_ID);
+        Assertions.assertTrue(DDRemoteService.class.isAssignableFrom(DDMcpDatabaseAuthenticationService.class));
+        var method = DDMcpDatabaseAuthenticationService.class.getMethod("authenticateDatabase", DDMcpDatabaseAuthentication.Request.class);
+        Assertions.assertFalse(method.isDefault());
+        Assertions.assertEquals(DDMcpDatabaseAuthentication.Response.class, method.getReturnType());
+    }
+
+    @Test
+    void databaseAuthenticationResponseRequiresAKnownStatus() {
+        var type = DDMcpDatabaseAuthentication.Response.class;
+        Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson("{}", type));
+        Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson("{\"status\":\"UNKNOWN\"}", type));
+        Assertions.assertEquals(DDMcpDatabaseAuthentication.Status.CONNECTED, gson.fromJson("{\"status\":\"CONNECTED\"}", type).status());
+    }
 
     @Test
     void databaseAuthenticationExtendsTheFunctionWireFormat() {

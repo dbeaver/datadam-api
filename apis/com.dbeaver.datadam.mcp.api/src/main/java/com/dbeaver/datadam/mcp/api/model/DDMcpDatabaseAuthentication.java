@@ -20,6 +20,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 
 public final class DDMcpDatabaseAuthentication {
@@ -40,6 +41,9 @@ public final class DDMcpDatabaseAuthentication {
     }
 
     public record Response(@NotNull Status status, @Nullable String connectionName) {
+        public Response {
+            Objects.requireNonNull(status, "status");
+        }
     }
 
     public record Challenge(@NotNull UUID databaseAuthenticationRequestId) {
