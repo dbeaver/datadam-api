@@ -19,9 +19,11 @@ package com.dbeaver.datadam.mcp.api.model;
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import com.google.gson.annotations.JsonAdapter;
+import com.google.gson.annotations.SerializedName;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -59,6 +61,23 @@ public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String,
 
         @Override
         @Nullable
+        public Object get(@Nullable Object key) {
+            return arguments.get(key);
+        }
+
+        @Override
+        public boolean containsKey(@Nullable Object key) {
+            return arguments.containsKey(key);
+        }
+
+        @Override
+        @Nullable
+        public Object remove(@Nullable Object key) {
+            return arguments.remove(key);
+        }
+
+        @Override
+        @Nullable
         public Object put(@NotNull String key, @Nullable Object value) {
             return arguments.put(key, value);
         }
@@ -70,7 +89,11 @@ public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String,
         }
     }
 
-    private record WireCall(@NotNull String functionId, @NotNull Map<String, Object> arguments, @Nullable String clientBinding) {
+    private record WireCall(
+        @NotNull String functionId,
+        @NotNull Map<String, Object> arguments,
+        @SerializedName("clientBinding") @Nullable String clientBinding
+    ) {
     }
 
     static final class WireAdapter implements JsonSerializer<DDMcpFunctionCall>, JsonDeserializer<DDMcpFunctionCall> {
@@ -91,6 +114,9 @@ public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String,
             @NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context
         ) {
             WireCall call = context.deserialize(json, WireCall.class);
+            if (call.clientBinding() != null && call.arguments() == null) {
+                throw new JsonParseException("Bound function call requires arguments");
+            }
             return new DDMcpFunctionCall(call.functionId(), call.arguments(), call.clientBinding());
         }
     }

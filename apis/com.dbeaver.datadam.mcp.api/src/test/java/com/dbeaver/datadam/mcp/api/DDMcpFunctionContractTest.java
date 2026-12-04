@@ -36,6 +36,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.ToNumberPolicy;
 import org.junit.jupiter.api.Assertions;
@@ -47,6 +48,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 
 class DDMcpFunctionContractTest {
@@ -109,6 +111,49 @@ class DDMcpFunctionContractTest {
         var json = gson.toJsonTree(decoded).getAsJsonObject();
         Assertions.assertEquals("updated", json.getAsJsonObject("arguments").get("limit").getAsString());
         Assertions.assertEquals("client", json.get("clientBinding").getAsString());
+    }
+
+    @Test
+    void boundCallsPreserveCaseInsensitiveArgumentKeys() {
+        var arguments = new TreeMap<String, Object>(String.CASE_INSENSITIVE_ORDER);
+        arguments.put("Limit", 10);
+        var call = new DDMcpFunctionCall("query", arguments, "client");
+        Assertions.assertEquals(10, call.arguments().get("limit"));
+        Assertions.assertTrue(call.arguments().containsKey("limit"));
+        Assertions.assertEquals(10, call.arguments().remove("limit"));
+        Assertions.assertTrue(arguments.isEmpty());
+    }
+
+    @Test
+    void boundWireCallsRequireArguments() {
+        var wire = new JsonObject();
+        wire.addProperty("functionId", "query");
+        wire.addProperty("clientBinding", "client");
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+        wire.add("arguments", JsonNull.INSTANCE);
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+    }
+
+    @Test
+    void clientBindingKeepsWireNameWithConfiguredNamingPolicy() {
+        var codec = gson.newBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
+        var expected = JsonParser.parseString("""
+            {"function_id":"query","arguments":{}}
+            """).getAsJsonObject();
+        Assertions.assertEquals(expected, codec.toJsonTree(new DDMcpFunctionCall("query", Map.of())));
+
+        expected.addProperty("clientBinding", "client");
+        Assertions.assertEquals(expected, codec.toJsonTree(new DDMcpFunctionCall("query", Map.of(), "client")));
+        Assertions.assertEquals("client", codec.fromJson(expected, DDMcpFunctionCall.class).clientBinding());
+    }
+
+    @Test
+    void recognizesTypedChallengeAfterRoundTripWithConfiguredNamingPolicy() {
+        var codec = gson.newBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
+        UUID id = UUID.randomUUID();
+        var result = new DDMcpFunctionResult(new DDMcpDatabaseAuthentication.Challenge(id), true);
+        var decoded = codec.fromJson(codec.toJson(result), DDMcpFunctionResult.class);
+        Assertions.assertEquals(id, DDMcpDatabaseAuthentication.requestId(decoded));
     }
 
     @Test

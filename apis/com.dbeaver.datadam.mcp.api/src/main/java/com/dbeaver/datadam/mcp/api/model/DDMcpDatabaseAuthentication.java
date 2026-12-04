@@ -79,7 +79,7 @@ public final class DDMcpDatabaseAuthentication {
         }
     }
 
-    public record Challenge(@NotNull UUID databaseAuthenticationRequestId) {
+    public record Challenge(@SerializedName("databaseAuthenticationRequestId") @NotNull UUID databaseAuthenticationRequestId) {
     }
 
     @Nullable
