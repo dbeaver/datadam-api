@@ -17,7 +17,11 @@
 package com.dbeaver.datadam.mcp.api.model;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonDeserializationContext;
+import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonParseException;
 import com.google.gson.TypeAdapter;
 import com.google.gson.TypeAdapterFactory;
@@ -30,6 +34,8 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.io.IOException;
+import java.io.Writer;
+import java.lang.reflect.Type;
 import java.util.AbstractMap;
 import java.util.Collection;
 import java.util.Map;
@@ -215,8 +221,22 @@ public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String,
     private record WireCall(
         @NotNull String functionId,
         @NotNull Map<String, Object> arguments,
-        @SerializedName("clientBinding") @Nullable String clientBinding
+        @JsonAdapter(BindingDeserializer.class) @SerializedName("clientBinding") @Nullable String clientBinding
     ) {
+    }
+
+    private record Binding(@SerializedName("clientBinding") @NotNull String clientBinding) {
+    }
+
+    private static final class BindingDeserializer implements JsonDeserializer<String> {
+        @Override
+        @Nullable
+        public String deserialize(@NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context) {
+            if (json instanceof JsonPrimitive primitive && primitive.isString()) {
+                return context.deserialize(json, String.class);
+            }
+            throw new JsonParseException("Expected a string for clientBinding");
+        }
     }
 
     static final class WireAdapter implements TypeAdapterFactory {
@@ -224,28 +244,164 @@ public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String,
         @NotNull
         @SuppressWarnings("unchecked")
         public <T> TypeAdapter<T> create(@NotNull Gson gson, @NotNull TypeToken<T> type) {
-            var delegate = gson.getAdapter(WireCall.class);
+            var reader = gson.getAdapter(WireCall.class);
+            var writer = gson.getDelegateAdapter(this, TypeToken.get(DDMcpFunctionCall.class));
             return (TypeAdapter<T>) new TypeAdapter<DDMcpFunctionCall>() {
                 @Override
                 public void write(@NotNull JsonWriter out, @NotNull DDMcpFunctionCall call) throws IOException {
                     String binding = call.clientBinding();
-                    var wire = gson.toJsonTree(new WireCall(call.functionId(), call.arguments(), binding)).getAsJsonObject();
                     if (binding == null) {
-                        wire.remove("clientBinding");
+                        writer.write(out, call);
+                    } else {
+                        var fields = gson.toJsonTree(new Binding(binding)).getAsJsonObject();
+                        writer.write(new BindingWriter(out, fields, gson.getAdapter(JsonElement.class)), call);
                     }
-                    gson.getAdapter(JsonElement.class).write(out, wire);
                 }
 
                 @Override
                 @NotNull
                 public DDMcpFunctionCall read(@NotNull JsonReader in) throws IOException {
-                    WireCall call = delegate.read(in);
+                    WireCall call = reader.read(in);
                     if (call.clientBinding() != null && call.arguments() == null) {
                         throw new JsonParseException("Bound function call requires arguments");
                     }
                     return new DDMcpFunctionCall(call.functionId(), call.arguments(), call.clientBinding());
                 }
             };
+        }
+    }
+
+    // let the reflective adapter apply field rules to the original record and stream its values
+    private static final class BindingWriter extends JsonWriter {
+        private final JsonWriter out;
+        private final JsonObject fields;
+        private final TypeAdapter<JsonElement> elementAdapter;
+        private boolean root = true;
+
+        private BindingWriter(JsonWriter out, JsonObject fields, TypeAdapter<JsonElement> elementAdapter) {
+            super(Writer.nullWriter());
+            this.out = out;
+            this.fields = fields;
+            this.elementAdapter = elementAdapter;
+            setStrictness(out.getStrictness());
+            setFormattingStyle(out.getFormattingStyle());
+            setHtmlSafe(out.isHtmlSafe());
+            setSerializeNulls(out.getSerializeNulls());
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter beginObject() throws IOException {
+            out.beginObject();
+            if (root) {
+                root = false;
+                for (var entry : fields.entrySet()) {
+                    out.name(entry.getKey());
+                    elementAdapter.write(out, entry.getValue());
+                }
+            }
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter endObject() throws IOException {
+            out.endObject();
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter beginArray() throws IOException {
+            out.beginArray();
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter endArray() throws IOException {
+            out.endArray();
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter name(@NotNull String name) throws IOException {
+            out.name(name);
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter nullValue() throws IOException {
+            out.nullValue();
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter jsonValue(@Nullable String value) throws IOException {
+            out.jsonValue(value);
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter value(@Nullable String value) throws IOException {
+            out.value(value);
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter value(boolean value) throws IOException {
+            out.value(value);
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter value(@Nullable Boolean value) throws IOException {
+            out.value(value);
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter value(float value) throws IOException {
+            out.value(value);
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter value(double value) throws IOException {
+            out.value(value);
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter value(long value) throws IOException {
+            out.value(value);
+            return this;
+        }
+
+        @Override
+        @NotNull
+        public JsonWriter value(@Nullable Number value) throws IOException {
+            out.value(value);
+            return this;
+        }
+
+        @Override
+        public void flush() throws IOException {
+            out.flush();
+        }
+
+        @Override
+        public void close() throws IOException {
+            out.close();
         }
     }
 }

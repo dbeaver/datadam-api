@@ -31,6 +31,8 @@ import com.dbeaver.datadam.mcp.api.model.DDMcpListProjectsResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpProject;
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpDatabaseAuthenticationService;
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpFunctionService;
+import com.google.gson.ExclusionStrategy;
+import com.google.gson.FieldAttributes;
 import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -38,6 +40,7 @@ import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.Strictness;
 import com.google.gson.ToNumberPolicy;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -132,6 +135,60 @@ class DDMcpFunctionContractTest {
             {"databaseAuthenticationRequestId":"1-1-1-1-1"}
             """;
         Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, type));
+    }
+
+    @Test
+    void typedChallengeRequiresRequestId() {
+        var type = DDMcpDatabaseAuthentication.Challenge.class;
+        for (String wire : List.of("{}", "{\"databaseAuthenticationRequestId\":null}")) {
+            var error = Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson(wire, type));
+            var cause = Assertions.assertInstanceOf(NullPointerException.class, error.getCause());
+            Assertions.assertEquals("databaseAuthenticationRequestId", cause.getMessage());
+        }
+    }
+
+    @Test
+    void clientBindingRequiresAStringWhenPresent() {
+        var call = new DDMcpFunctionCall("query", Map.of());
+        var wire = gson.toJsonTree(call).getAsJsonObject();
+        Assertions.assertEquals(call, gson.fromJson(wire, DDMcpFunctionCall.class));
+        wire.add("clientBinding", JsonNull.INSTANCE);
+        Assertions.assertEquals(call, gson.fromJson(wire, DDMcpFunctionCall.class));
+        wire.addProperty("clientBinding", false);
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+        wire.addProperty("clientBinding", 123);
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+        wire.addProperty("clientBinding", "false");
+        Assertions.assertEquals("false", gson.fromJson(wire, DDMcpFunctionCall.class).clientBinding());
+    }
+
+    @Test
+    void functionCallHonorsClassSpecificArgumentExclusion() {
+        var codec = gson.newBuilder().addSerializationExclusionStrategy(new ExclusionStrategy() {
+            @Override
+            public boolean shouldSkipField(FieldAttributes field) {
+                return field.getDeclaringClass() == DDMcpFunctionCall.class && field.getName().equals("arguments");
+            }
+
+            @Override
+            public boolean shouldSkipClass(Class<?> type) {
+                return false;
+            }
+        }).create();
+        var args = Map.<String, Object>of("secret", "private");
+        var expected = JsonParser.parseString("{\"functionId\":\"query\"}").getAsJsonObject();
+        Assertions.assertEquals(expected, JsonParser.parseString(codec.toJson(new DDMcpFunctionCall("query", args))));
+        expected.addProperty("clientBinding", "client");
+        Assertions.assertEquals(expected, JsonParser.parseString(codec.toJson(new DDMcpFunctionCall("query", args, "client"))));
+    }
+
+    @Test
+    void strictFunctionCallsPreserveLargeFiniteNumbers() {
+        var codec = gson.newBuilder().setStrictness(Strictness.STRICT).create();
+        var args = Map.<String, Object>of("amount", new BigDecimal("1E+400"));
+        for (var call : List.of(new DDMcpFunctionCall("query", args), new DDMcpFunctionCall("query", args, "client"))) {
+            Assertions.assertEquals(call, codec.fromJson(codec.toJson(call), DDMcpFunctionCall.class));
+        }
     }
 
     @Test

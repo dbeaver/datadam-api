@@ -99,6 +99,9 @@ public final class DDMcpDatabaseAuthentication {
         @JsonAdapter(RequestIdDeserializer.class)
         @SerializedName("databaseAuthenticationRequestId") @NotNull UUID databaseAuthenticationRequestId
     ) {
+        public Challenge {
+            Objects.requireNonNull(databaseAuthenticationRequestId, "databaseAuthenticationRequestId");
+        }
     }
 
     private static final class RequestIdDeserializer implements JsonDeserializer<UUID> {
