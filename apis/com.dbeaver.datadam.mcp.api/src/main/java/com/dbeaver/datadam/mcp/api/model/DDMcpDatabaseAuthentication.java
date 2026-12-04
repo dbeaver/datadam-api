@@ -36,7 +36,7 @@ public final class DDMcpDatabaseAuthentication {
     private DDMcpDatabaseAuthentication() {
     }
 
-    @JsonAdapter(RequestDeserializer.class)
+    @JsonAdapter(value = RequestDeserializer.class, nullSafe = false)
     public record Request(
         @SerializedName("functionId") @NotNull String functionId,
         @SerializedName("requestId") @NotNull UUID requestId,
@@ -64,17 +64,25 @@ public final class DDMcpDatabaseAuthentication {
                 throw new JsonParseException("Expected a database authentication request object");
             }
             var fields = json.getAsJsonObject();
-            String text = context.deserialize(fields.get("requestId"), String.class);
-            UUID requestId = text == null ? null : parseRequestId(text);
-            if (text != null && requestId == null) {
-                throw new JsonParseException("Invalid database authentication requestId");
-            }
+            String text = stringField(context, fields, "requestId");
             return new Request(
-                context.deserialize(fields.get("functionId"), String.class),
-                requestId,
-                context.deserialize(fields.get("username"), String.class),
-                context.deserialize(fields.get("password"), String.class)
+                stringField(context, fields, "functionId"),
+                text == null ? null : requireRequestId(text),
+                stringField(context, fields, "username"),
+                stringField(context, fields, "password")
             );
+        }
+
+        @Nullable
+        private static String stringField(@NotNull JsonDeserializationContext context, @NotNull JsonObject fields, @NotNull String name) {
+            JsonElement value = fields.get(name);
+            if (value == null || value.isJsonNull()) {
+                return null;
+            }
+            if (value instanceof JsonPrimitive primitive && primitive.isString()) {
+                return context.deserialize(value, String.class);
+            }
+            throw new JsonParseException("Expected a string for " + name);
         }
     }
 
@@ -87,7 +95,30 @@ public final class DDMcpDatabaseAuthentication {
         }
     }
 
-    public record Challenge(@SerializedName("databaseAuthenticationRequestId") @NotNull UUID databaseAuthenticationRequestId) {
+    public record Challenge(
+        @JsonAdapter(RequestIdDeserializer.class)
+        @SerializedName("databaseAuthenticationRequestId") @NotNull UUID databaseAuthenticationRequestId
+    ) {
+    }
+
+    private static final class RequestIdDeserializer implements JsonDeserializer<UUID> {
+        @Override
+        @NotNull
+        public UUID deserialize(@NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context) {
+            if (json instanceof JsonPrimitive primitive && primitive.isString()) {
+                return requireRequestId(primitive.getAsString());
+            }
+            throw new JsonParseException("Invalid database authentication requestId");
+        }
+    }
+
+    @NotNull
+    private static UUID requireRequestId(@NotNull String text) {
+        UUID id = parseRequestId(text);
+        if (id == null) {
+            throw new JsonParseException("Invalid database authentication requestId");
+        }
+        return id;
     }
 
     @Nullable

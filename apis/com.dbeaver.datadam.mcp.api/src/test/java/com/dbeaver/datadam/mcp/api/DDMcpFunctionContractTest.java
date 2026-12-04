@@ -83,6 +83,58 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void rawFunctionCallRejectsDuplicateArgumentKeys() {
+        var wire = """
+            {"functionId":"query","arguments":{"limit":10,"limit":20}}
+            """;
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+    }
+
+    @Test
+    void nullCredentialArgumentFailsBeforeServiceInvocation() throws NoSuchMethodException {
+        var method = DDMcpDatabaseAuthenticationService.class.getMethod("authenticateDatabase", DDMcpDatabaseAuthentication.Request.class);
+        var type = method.getGenericParameterTypes()[0];
+        DDMcpDatabaseAuthenticationService service = request -> Assertions.fail("Unexpected credential submission");
+        Assertions.assertThrows(JsonParseException.class, () -> {
+            Object request = gson.fromJson(JsonNull.INSTANCE, type);
+            method.invoke(service, request);
+        });
+    }
+
+    @Test
+    void credentialSubmissionsRejectNonStringFields() {
+        var request = new DDMcpDatabaseAuthentication.Request("query", UUID.randomUUID(), "user", "password");
+        for (String field : List.of("functionId", "username", "password")) {
+            var wire = gson.toJsonTree(request).getAsJsonObject();
+            wire.addProperty(field, false);
+            Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, request.getClass()));
+            wire.addProperty(field, 123);
+            Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, request.getClass()));
+        }
+    }
+
+    @Test
+    void credentialSubmissionsAcceptMissingAndNullOptionalFields() {
+        var request = new DDMcpDatabaseAuthentication.Request("query", UUID.randomUUID(), null, null);
+        var wire = gson.toJsonTree(request).getAsJsonObject();
+        Assertions.assertEquals(request, gson.fromJson(wire, request.getClass()));
+        wire.remove("username");
+        wire.remove("password");
+        Assertions.assertEquals(request, gson.fromJson(wire, request.getClass()));
+    }
+
+    @Test
+    void typedChallengeRejectsAbbreviatedRequestId() {
+        var type = DDMcpDatabaseAuthentication.Challenge.class;
+        var challenge = new DDMcpDatabaseAuthentication.Challenge(UUID.randomUUID());
+        Assertions.assertEquals(challenge, gson.fromJson(gson.toJson(challenge), type));
+        var wire = """
+            {"databaseAuthenticationRequestId":"1-1-1-1-1"}
+            """;
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, type));
+    }
+
+    @Test
     void boundCallsDelegateAtomicUpdatesToTheOriginalMap() {
         Map<String, Object> args = new ConcurrentHashMap<>() {
             @Override

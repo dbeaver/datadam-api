@@ -16,18 +16,20 @@
  */
 package com.dbeaver.datadam.mcp.api.model;
 
-import com.google.gson.JsonDeserializationContext;
-import com.google.gson.JsonDeserializer;
+import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
-import com.google.gson.JsonSerializationContext;
-import com.google.gson.JsonSerializer;
+import com.google.gson.TypeAdapter;
+import com.google.gson.TypeAdapterFactory;
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
+import com.google.gson.reflect.TypeToken;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonWriter;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import java.lang.reflect.Type;
+import java.io.IOException;
 import java.util.AbstractMap;
 import java.util.Collection;
 import java.util.Map;
@@ -217,28 +219,33 @@ public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String,
     ) {
     }
 
-    static final class WireAdapter implements JsonSerializer<DDMcpFunctionCall>, JsonDeserializer<DDMcpFunctionCall> {
+    static final class WireAdapter implements TypeAdapterFactory {
         @Override
         @NotNull
-        public JsonElement serialize(@NotNull DDMcpFunctionCall call, @NotNull Type type, @NotNull JsonSerializationContext context) {
-            String binding = call.clientBinding();
-            var wire = context.serialize(new WireCall(call.functionId(), call.arguments(), binding)).getAsJsonObject();
-            if (binding == null) {
-                wire.remove("clientBinding");
-            }
-            return wire;
-        }
+        @SuppressWarnings("unchecked")
+        public <T> TypeAdapter<T> create(@NotNull Gson gson, @NotNull TypeToken<T> type) {
+            var delegate = gson.getAdapter(WireCall.class);
+            return (TypeAdapter<T>) new TypeAdapter<DDMcpFunctionCall>() {
+                @Override
+                public void write(@NotNull JsonWriter out, @NotNull DDMcpFunctionCall call) throws IOException {
+                    String binding = call.clientBinding();
+                    var wire = gson.toJsonTree(new WireCall(call.functionId(), call.arguments(), binding)).getAsJsonObject();
+                    if (binding == null) {
+                        wire.remove("clientBinding");
+                    }
+                    gson.getAdapter(JsonElement.class).write(out, wire);
+                }
 
-        @Override
-        @NotNull
-        public DDMcpFunctionCall deserialize(
-            @NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context
-        ) {
-            WireCall call = context.deserialize(json, WireCall.class);
-            if (call.clientBinding() != null && call.arguments() == null) {
-                throw new JsonParseException("Bound function call requires arguments");
-            }
-            return new DDMcpFunctionCall(call.functionId(), call.arguments(), call.clientBinding());
+                @Override
+                @NotNull
+                public DDMcpFunctionCall read(@NotNull JsonReader in) throws IOException {
+                    WireCall call = delegate.read(in);
+                    if (call.clientBinding() != null && call.arguments() == null) {
+                        throw new JsonParseException("Bound function call requires arguments");
+                    }
+                    return new DDMcpFunctionCall(call.functionId(), call.arguments(), call.clientBinding());
+                }
+            };
         }
     }
 }
