@@ -33,7 +33,13 @@ import java.util.Set;
 @JsonAdapter(DDMcpFunctionCall.WireAdapter.class)
 public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String, Object> arguments) {
     public DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String, Object> arguments, @Nullable String clientBinding) {
-        this(functionId, clientBinding == null ? arguments : new BoundArguments(arguments, clientBinding));
+        this(functionId, withBinding(arguments, clientBinding));
+    }
+
+    @NotNull
+    private static Map<String, Object> withBinding(@NotNull Map<String, Object> arguments, @Nullable String clientBinding) {
+        var backing = arguments instanceof BoundArguments bound ? bound.arguments : arguments;
+        return clientBinding == null ? backing : new BoundArguments(backing, clientBinding);
     }
 
     @Nullable
@@ -49,6 +55,12 @@ public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String,
         private BoundArguments(@NotNull Map<String, Object> arguments, @NotNull String clientBinding) {
             this.arguments = arguments;
             this.clientBinding = clientBinding;
+        }
+
+        @Override
+        @Nullable
+        public Object put(@NotNull String key, @Nullable Object value) {
+            return arguments.put(key, value);
         }
 
         @Override

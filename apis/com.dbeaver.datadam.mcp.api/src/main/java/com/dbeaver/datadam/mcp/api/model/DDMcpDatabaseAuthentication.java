@@ -19,8 +19,11 @@ package com.dbeaver.datadam.mcp.api.model;
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.annotations.JsonAdapter;
+import com.google.gson.annotations.SerializedName;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -35,10 +38,10 @@ public final class DDMcpDatabaseAuthentication {
 
     @JsonAdapter(RequestDeserializer.class)
     public record Request(
-        @NotNull String functionId,
-        @NotNull UUID requestId,
-        @Nullable String username,
-        @Nullable String password
+        @SerializedName("functionId") @NotNull String functionId,
+        @SerializedName("requestId") @NotNull UUID requestId,
+        @SerializedName("username") @Nullable String username,
+        @SerializedName("password") @Nullable String password
     ) {
         public Request {
             Objects.requireNonNull(functionId, "functionId");
@@ -88,14 +91,23 @@ public final class DDMcpDatabaseAuthentication {
             return challenge.databaseAuthenticationRequestId();
         }
         if (result.value() instanceof Map<?, ?> fields && fields.get("databaseAuthenticationRequestId") instanceof String id) {
-            try {
-                UUID parsed = UUID.fromString(id);
-                return parsed.toString().equalsIgnoreCase(id) ? parsed : null;
-            } catch (IllegalArgumentException ignored) {
-                return null;
-            }
+            return parseRequestId(id);
+        }
+        if (result.value() instanceof JsonObject fields
+            && fields.get("databaseAuthenticationRequestId") instanceof JsonPrimitive id && id.isString()) {
+            return parseRequestId(id.getAsString());
         }
         return null;
+    }
+
+    @Nullable
+    private static UUID parseRequestId(@NotNull String id) {
+        try {
+            UUID parsed = UUID.fromString(id);
+            return parsed.toString().equalsIgnoreCase(id) ? parsed : null;
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
     }
 
     public enum Status {

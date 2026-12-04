@@ -31,9 +31,11 @@ import com.dbeaver.datadam.mcp.api.model.DDMcpListProjectsResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpProject;
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpDatabaseAuthenticationService;
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpFunctionService;
+import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.ToNumberPolicy;
 import org.junit.jupiter.api.Assertions;
@@ -80,6 +82,42 @@ class DDMcpFunctionContractTest {
         Assertions.assertEquals("server binding", decoded.clientBinding());
         Assertions.assertNull(gson.fromJson(gson.toJson(new DDMcpFunctionCall("query", Map.of("clientBinding", "tool argument"))),
             DDMcpFunctionCall.class).clientBinding());
+    }
+
+    @Test
+    void explicitNullClearsClientBinding() {
+        var call = new DDMcpFunctionCall("query", Map.of("clientBinding", "tool argument"), "first client");
+        var rebound = new DDMcpFunctionCall("query", call.arguments(), "second client");
+        Assertions.assertEquals("second client", rebound.clientBinding());
+
+        var cleared = new DDMcpFunctionCall("query", rebound.arguments(), null);
+        Assertions.assertNull(cleared.clientBinding());
+        Assertions.assertEquals(JsonParser.parseString("""
+            {"functionId":"query","arguments":{"clientBinding":"tool argument"}}
+            """), gson.toJsonTree(cleared));
+    }
+
+    @Test
+    void boundCallsPreserveArgumentWrites() {
+        Map<String, Object> arguments = new LinkedHashMap<>();
+        var call = new DDMcpFunctionCall("query", arguments, "client");
+        call.arguments().put("limit", "initial");
+        Assertions.assertEquals("initial", arguments.get("limit"));
+
+        var decoded = gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class);
+        Assertions.assertEquals("initial", decoded.arguments().put("limit", "updated"));
+        var json = gson.toJsonTree(decoded).getAsJsonObject();
+        Assertions.assertEquals("updated", json.getAsJsonObject("arguments").get("limit").getAsString());
+        Assertions.assertEquals("client", json.get("clientBinding").getAsString());
+    }
+
+    @Test
+    void credentialSubmissionsKeepWireNamesWithConfiguredNamingPolicy() {
+        var codec = gson.newBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
+        var request = new DDMcpDatabaseAuthentication.Request("query", UUID.randomUUID(), "testUser", "testPassword");
+        var json = codec.toJsonTree(request);
+        Assertions.assertEquals(gson.toJsonTree(request), json);
+        Assertions.assertEquals(request, codec.fromJson(json, DDMcpDatabaseAuthentication.Request.class));
     }
 
     @Test
@@ -130,6 +168,22 @@ class DDMcpFunctionContractTest {
         var request = new DDMcpDatabaseAuthentication.Request("query", id, "testUser", "testPassword");
         Assertions.assertEquals(request, gson.fromJson(gson.toJson(request), DDMcpDatabaseAuthentication.Request.class));
         Assertions.assertFalse(request.toString().contains("testPassword"));
+    }
+
+    @Test
+    void recognizesJsonChallengeBeforeAndAfterRoundTrip() {
+        UUID id = UUID.randomUUID();
+        var value = new JsonObject();
+        value.addProperty("databaseAuthenticationRequestId", id.toString());
+        var result = new DDMcpFunctionResult(value, true);
+        Assertions.assertEquals(id, DDMcpDatabaseAuthentication.requestId(result));
+        var decoded = gson.fromJson(gson.toJson(result), DDMcpFunctionResult.class);
+        Assertions.assertEquals(id, DDMcpDatabaseAuthentication.requestId(decoded));
+
+        value.addProperty("databaseAuthenticationRequestId", "1-1-1-1-1");
+        Assertions.assertNull(DDMcpDatabaseAuthentication.requestId(result));
+        value.addProperty("databaseAuthenticationRequestId", 123);
+        Assertions.assertNull(DDMcpDatabaseAuthentication.requestId(result));
     }
 
     @Test
