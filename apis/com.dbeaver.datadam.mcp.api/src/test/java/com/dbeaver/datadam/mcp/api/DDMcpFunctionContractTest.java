@@ -233,6 +233,12 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void nullDatabaseAuthenticationReplyFailsToDecode() throws NoSuchMethodException {
+        var method = DDMcpDatabaseAuthenticationService.class.getMethod("authenticateDatabase", DDMcpDatabaseAuthentication.Request.class);
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(JsonNull.INSTANCE, method.getGenericReturnType()));
+    }
+
+    @Test
     void databaseAuthenticationResponseRequiresAKnownStatus() {
         var type = DDMcpDatabaseAuthentication.Response.class;
         Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson("{}", type));

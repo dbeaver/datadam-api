@@ -88,12 +88,31 @@ public final class DDMcpDatabaseAuthentication {
         }
     }
 
+    @JsonAdapter(value = ResponseDeserializer.class, nullSafe = false)
     public record Response(
         @SerializedName(value = "status", alternate = "Status") @NotNull Status status,
         @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) @Nullable String connectionName
     ) {
         public Response {
             Objects.requireNonNull(status, "status");
+        }
+    }
+
+    private static final class ResponseDeserializer implements JsonDeserializer<Response> {
+        private record Fields(
+            @SerializedName(value = "status", alternate = "Status") Status status,
+            @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) String connectionName
+        ) {
+        }
+
+        @Override
+        @NotNull
+        public Response deserialize(@NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context) {
+            if (json.isJsonNull()) {
+                throw new JsonParseException("Expected a database authentication response object");
+            }
+            Fields fields = context.deserialize(json, Fields.class);
+            return new Response(fields.status(), fields.connectionName());
         }
     }
 
