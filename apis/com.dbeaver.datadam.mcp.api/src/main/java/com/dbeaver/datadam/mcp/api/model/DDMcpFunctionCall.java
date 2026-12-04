@@ -16,17 +16,70 @@
  */
 package com.dbeaver.datadam.mcp.api.model;
 
+import com.google.gson.JsonDeserializationContext;
+import com.google.gson.JsonDeserializer;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonSerializationContext;
+import com.google.gson.JsonSerializer;
+import com.google.gson.annotations.JsonAdapter;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.lang.reflect.Type;
+import java.util.AbstractMap;
 import java.util.Map;
+import java.util.Set;
 
-public record DDMcpFunctionCall(
-    @NotNull String functionId,
-    @NotNull Map<String, Object> arguments,
-    @Nullable String clientBinding
-) {
-    public DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String, Object> arguments) {
-        this(functionId, arguments, null);
+@JsonAdapter(DDMcpFunctionCall.WireAdapter.class)
+public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String, Object> arguments) {
+    public DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String, Object> arguments, @Nullable String clientBinding) {
+        this(functionId, clientBinding == null ? arguments : new BoundArguments(arguments, clientBinding));
+    }
+
+    @Nullable
+    public String clientBinding() {
+        return arguments instanceof BoundArguments bound ? bound.clientBinding : null;
+    }
+
+    // Keeps the routing context out of the tool arguments and preserves the public record components.
+    private static final class BoundArguments extends AbstractMap<String, Object> {
+        private final Map<String, Object> arguments;
+        private final String clientBinding;
+
+        private BoundArguments(@NotNull Map<String, Object> arguments, @NotNull String clientBinding) {
+            this.arguments = arguments;
+            this.clientBinding = clientBinding;
+        }
+
+        @Override
+        @NotNull
+        public Set<Entry<String, Object>> entrySet() {
+            return arguments.entrySet();
+        }
+    }
+
+    private record WireCall(@NotNull String functionId, @NotNull Map<String, Object> arguments, @Nullable String clientBinding) {
+    }
+
+    static final class WireAdapter implements JsonSerializer<DDMcpFunctionCall>, JsonDeserializer<DDMcpFunctionCall> {
+        @Override
+        @NotNull
+        public JsonElement serialize(@NotNull DDMcpFunctionCall call, @NotNull Type type, @NotNull JsonSerializationContext context) {
+            String binding = call.clientBinding();
+            var wire = context.serialize(new WireCall(call.functionId(), call.arguments(), binding)).getAsJsonObject();
+            if (binding == null) {
+                wire.remove("clientBinding");
+            }
+            return wire;
+        }
+
+        @Override
+        @NotNull
+        public DDMcpFunctionCall deserialize(
+            @NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context
+        ) {
+            WireCall call = context.deserialize(json, WireCall.class);
+            return new DDMcpFunctionCall(call.functionId(), call.arguments(), call.clientBinding());
+        }
     }
 }

@@ -33,6 +33,7 @@ import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpDatabaseAuthenticationSe
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpFunctionService;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonParser;
 import com.google.gson.ToNumberPolicy;
 import org.junit.jupiter.api.Assertions;
@@ -70,6 +71,33 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void databaseAuthenticationBindingStaysOutsideToolArguments() {
+        var call = new DDMcpFunctionCall("query", Map.of("clientBinding", "tool argument"), "server binding");
+        var json = gson.toJsonTree(call).getAsJsonObject();
+        Assertions.assertEquals("server binding", json.get("clientBinding").getAsString());
+        var decoded = gson.fromJson(json, DDMcpFunctionCall.class);
+        Assertions.assertEquals(call.arguments(), decoded.arguments());
+        Assertions.assertEquals("server binding", decoded.clientBinding());
+        Assertions.assertNull(gson.fromJson(gson.toJson(new DDMcpFunctionCall("query", Map.of("clientBinding", "tool argument"))),
+            DDMcpFunctionCall.class).clientBinding());
+    }
+
+    @Test
+    void credentialSubmissionsRequireBothIdentifiers() {
+        var request = new DDMcpDatabaseAuthentication.Request("query", UUID.randomUUID(), "testUser", "testPassword");
+        for (String field : List.of("functionId", "requestId")) {
+            var json = gson.toJsonTree(request).getAsJsonObject();
+            json.remove(field);
+            var missing = Assertions.assertThrows(NullPointerException.class, () -> gson.fromJson(json, request.getClass()));
+            Assertions.assertEquals(field, missing.getMessage());
+
+            json.add(field, JsonNull.INSTANCE);
+            var explicitNull = Assertions.assertThrows(NullPointerException.class, () -> gson.fromJson(json, request.getClass()));
+            Assertions.assertEquals(field, explicitNull.getMessage());
+        }
+    }
+
+    @Test
     void databaseAuthenticationResponseRequiresAKnownStatus() {
         var type = DDMcpDatabaseAuthentication.Response.class;
         Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson("{}", type));
@@ -80,7 +108,13 @@ class DDMcpFunctionContractTest {
     @Test
     void databaseAuthenticationExtendsTheFunctionWireFormat() {
         var call = gson.fromJson("{\"functionId\":\"query\",\"arguments\":{}}", DDMcpFunctionCall.class);
-        Assertions.assertNull(call.clientBinding());
+        switch (call) {
+            case DDMcpFunctionCall(var id, var arguments) -> {
+                Assertions.assertEquals("query", id);
+                Assertions.assertEquals(Map.of(), arguments);
+            }
+        }
+        Assertions.assertFalse(gson.toJsonTree(call).getAsJsonObject().has("clientBinding"));
         var result = gson.fromJson("{\"value\":\"ok\",\"error\":false}", DDMcpFunctionResult.class);
         Assertions.assertNull(DDMcpDatabaseAuthentication.requestId(result));
 

@@ -16,9 +16,15 @@
  */
 package com.dbeaver.datadam.mcp.api.model;
 
+import com.google.gson.JsonDeserializationContext;
+import com.google.gson.JsonDeserializer;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
+import com.google.gson.annotations.JsonAdapter;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.lang.reflect.Type;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -27,16 +33,40 @@ public final class DDMcpDatabaseAuthentication {
     private DDMcpDatabaseAuthentication() {
     }
 
+    @JsonAdapter(RequestDeserializer.class)
     public record Request(
         @NotNull String functionId,
         @NotNull UUID requestId,
         @Nullable String username,
         @Nullable String password
     ) {
+        public Request {
+            Objects.requireNonNull(functionId, "functionId");
+            Objects.requireNonNull(requestId, "requestId");
+        }
+
         @Override
         @NotNull
         public String toString() {
             return "Database authentication request";
+        }
+    }
+
+    // Gson's reflective record adapter includes constructor arguments in failure messages.
+    private static final class RequestDeserializer implements JsonDeserializer<Request> {
+        @Override
+        @NotNull
+        public Request deserialize(@NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context) {
+            if (!json.isJsonObject()) {
+                throw new JsonParseException("Expected a database authentication request object");
+            }
+            var fields = json.getAsJsonObject();
+            return new Request(
+                context.deserialize(fields.get("functionId"), String.class),
+                context.deserialize(fields.get("requestId"), UUID.class),
+                context.deserialize(fields.get("username"), String.class),
+                context.deserialize(fields.get("password"), String.class)
+            );
         }
     }
 
