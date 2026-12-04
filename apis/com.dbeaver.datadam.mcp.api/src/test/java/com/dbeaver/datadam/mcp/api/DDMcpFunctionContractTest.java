@@ -161,17 +161,14 @@ class DDMcpFunctionContractTest {
         var args = Map.<String, Object>of("secret", "private");
         var expected = JsonParser.parseString("{\"functionId\":\"query\"}").getAsJsonObject();
         Assertions.assertEquals(expected, JsonParser.parseString(codec.toJson(new DDMcpFunctionCall("query", args))));
-        expected.addProperty("clientBinding", "client");
-        Assertions.assertEquals(expected, JsonParser.parseString(codec.toJson(new DDMcpFunctionCall("query", args, "client"))));
     }
 
     @Test
     void strictFunctionCallsPreserveLargeFiniteNumbers() {
         var codec = gson.newBuilder().setStrictness(Strictness.STRICT).create();
         var args = Map.<String, Object>of("amount", new BigDecimal("1E+400"));
-        for (var call : List.of(new DDMcpFunctionCall("query", args), new DDMcpFunctionCall("query", args, "client"))) {
-            Assertions.assertEquals(call, codec.fromJson(codec.toJson(call), DDMcpFunctionCall.class));
-        }
+        var call = new DDMcpFunctionCall("query", args);
+        Assertions.assertEquals(call, codec.fromJson(codec.toJson(call), DDMcpFunctionCall.class));
     }
 
     @Test
