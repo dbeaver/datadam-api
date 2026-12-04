@@ -30,6 +30,7 @@ import org.jkiss.code.Nullable;
 import java.lang.reflect.Type;
 import java.util.AbstractMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 @JsonAdapter(DDMcpFunctionCall.WireAdapter.class)
@@ -47,6 +48,19 @@ public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String,
     @Nullable
     public String clientBinding() {
         return arguments instanceof BoundArguments bound ? bound.clientBinding : null;
+    }
+
+    @Override
+    public boolean equals(@Nullable Object other) {
+        return other instanceof DDMcpFunctionCall call
+            && Objects.equals(functionId, call.functionId)
+            && Objects.equals(clientBinding(), call.clientBinding())
+            && Objects.equals(arguments, call.arguments);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(functionId, arguments, clientBinding());
     }
 
     // Keeps the routing context out of the tool arguments and preserves the public record components.
@@ -80,6 +94,12 @@ public record DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String,
         @Nullable
         public Object put(@NotNull String key, @Nullable Object value) {
             return arguments.put(key, value);
+        }
+
+        @Override
+        @NotNull
+        public Set<String> keySet() {
+            return arguments.keySet();
         }
 
         @Override

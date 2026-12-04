@@ -73,7 +73,10 @@ public final class DDMcpDatabaseAuthentication {
         }
     }
 
-    public record Response(@NotNull Status status, @Nullable String connectionName) {
+    public record Response(
+        @NotNull Status status,
+        @SerializedName(value = "connectionName", alternate = "connection_name") @Nullable String connectionName
+    ) {
         public Response {
             Objects.requireNonNull(status, "status");
         }
@@ -90,8 +93,12 @@ public final class DDMcpDatabaseAuthentication {
         if (result.value() instanceof Challenge challenge) {
             return challenge.databaseAuthenticationRequestId();
         }
-        if (result.value() instanceof Map<?, ?> fields && fields.get("databaseAuthenticationRequestId") instanceof String id) {
-            return parseRequestId(id);
+        if (result.value() instanceof Map<?, ?> fields) {
+            Object value = fields.get("databaseAuthenticationRequestId");
+            if (value instanceof UUID id) {
+                return id;
+            }
+            return value instanceof String id ? parseRequestId(id) : null;
         }
         if (result.value() instanceof JsonObject fields
             && fields.get("databaseAuthenticationRequestId") instanceof JsonPrimitive id && id.isString()) {

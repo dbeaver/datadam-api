@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -87,6 +88,16 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void callEqualityIncludesClientBinding() {
+        var first = new DDMcpFunctionCall("query", Map.of("limit", "10"), "first");
+        var second = new DDMcpFunctionCall("query", Map.of("limit", "10"), "second");
+        Assertions.assertNotEquals(first, second);
+        var calls = new HashSet<>(List.of(first, second));
+        Assertions.assertEquals(2, calls.size());
+        Assertions.assertTrue(calls.contains(new DDMcpFunctionCall("query", Map.of("limit", "10"), "first")));
+    }
+
+    @Test
     void explicitNullClearsClientBinding() {
         var call = new DDMcpFunctionCall("query", Map.of("clientBinding", "tool argument"), "first client");
         var rebound = new DDMcpFunctionCall("query", call.arguments(), "second client");
@@ -121,6 +132,10 @@ class DDMcpFunctionContractTest {
         Assertions.assertEquals(10, call.arguments().get("limit"));
         Assertions.assertTrue(call.arguments().containsKey("limit"));
         Assertions.assertEquals(10, call.arguments().remove("limit"));
+        Assertions.assertTrue(arguments.isEmpty());
+
+        arguments.put("Limit", 10);
+        Assertions.assertTrue(call.arguments().keySet().remove("limit"));
         Assertions.assertTrue(arguments.isEmpty());
     }
 
@@ -181,6 +196,20 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void databaseAuthenticationResponsePreservesConnectionNameAcrossNamingPolicies() {
+        var codec = gson.newBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
+        var response = new DDMcpDatabaseAuthentication.Response(DDMcpDatabaseAuthentication.Status.CONNECTED, "Warehouse");
+        var type = DDMcpDatabaseAuthentication.Response.class;
+        var wire = codec.toJsonTree(response).getAsJsonObject();
+        Assertions.assertEquals("Warehouse", wire.get("connectionName").getAsString());
+        Assertions.assertEquals(response, gson.fromJson(wire, type));
+        Assertions.assertEquals(response, codec.fromJson(gson.toJson(response), type));
+        Assertions.assertEquals(response, gson.fromJson("""
+            {"status":"CONNECTED","connection_name":"Warehouse"}
+            """, type));
+    }
+
+    @Test
     void databaseAuthenticationResponseRequiresAKnownStatus() {
         var type = DDMcpDatabaseAuthentication.Response.class;
         Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson("{}", type));
@@ -213,6 +242,15 @@ class DDMcpFunctionContractTest {
         var request = new DDMcpDatabaseAuthentication.Request("query", id, "testUser", "testPassword");
         Assertions.assertEquals(request, gson.fromJson(gson.toJson(request), DDMcpDatabaseAuthentication.Request.class));
         Assertions.assertFalse(request.toString().contains("testPassword"));
+    }
+
+    @Test
+    void recognizesUuidInChallengeMapBeforeAndAfterRoundTrip() {
+        UUID id = UUID.randomUUID();
+        var result = new DDMcpFunctionResult(Map.of("databaseAuthenticationRequestId", id), true);
+        Assertions.assertEquals(id, DDMcpDatabaseAuthentication.requestId(result));
+        var decoded = gson.fromJson(gson.toJson(result), DDMcpFunctionResult.class);
+        Assertions.assertEquals(id, DDMcpDatabaseAuthentication.requestId(decoded));
     }
 
     @Test
