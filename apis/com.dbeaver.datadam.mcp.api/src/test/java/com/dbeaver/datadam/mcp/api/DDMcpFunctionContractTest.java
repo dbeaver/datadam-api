@@ -115,6 +115,18 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void credentialSubmissionsRejectIncompletePairs() {
+        var request = new DDMcpDatabaseAuthentication.Request("query", UUID.randomUUID(), "user", "password");
+        for (String field : List.of("username", "password")) {
+            var wire = gson.toJsonTree(request).getAsJsonObject();
+            wire.remove(field);
+            Assertions.assertThrows(IllegalArgumentException.class, () -> gson.fromJson(wire, request.getClass()));
+            wire.add(field, JsonNull.INSTANCE);
+            Assertions.assertThrows(IllegalArgumentException.class, () -> gson.fromJson(wire, request.getClass()));
+        }
+    }
+
+    @Test
     void credentialSubmissionsAcceptMissingAndNullOptionalFields() {
         var request = new DDMcpDatabaseAuthentication.Request("query", UUID.randomUUID(), null, null);
         var wire = gson.toJsonTree(request).getAsJsonObject();

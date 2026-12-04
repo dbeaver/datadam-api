@@ -48,6 +48,9 @@ public final class DDMcpDatabaseAuthentication {
         public Request {
             Objects.requireNonNull(functionId, "functionId");
             Objects.requireNonNull(requestId, "requestId");
+            if ((username == null) != (password == null)) {
+                throw new IllegalArgumentException("Username and password must be supplied together");
+            }
         }
 
         @Override
