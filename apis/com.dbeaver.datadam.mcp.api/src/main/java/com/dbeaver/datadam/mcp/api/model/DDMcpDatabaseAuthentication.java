@@ -90,7 +90,7 @@ public final class DDMcpDatabaseAuthentication {
 
     public record Response(
         @SerializedName(value = "status", alternate = "Status") @NotNull Status status,
-        @SerializedName(value = "connectionName", alternate = "connection_name") @Nullable String connectionName
+        @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) @Nullable String connectionName
     ) {
         public Response {
             Objects.requireNonNull(status, "status");

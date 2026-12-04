@@ -227,6 +227,9 @@ class DDMcpFunctionContractTest {
         Assertions.assertEquals(response, gson.fromJson("""
             {"status":"CONNECTED","connection_name":"Warehouse"}
             """, type));
+        Assertions.assertEquals(response, gson.fromJson("""
+            {"Status":"CONNECTED","ConnectionName":"Warehouse"}
+            """, type));
     }
 
     @Test
