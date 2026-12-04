@@ -51,6 +51,12 @@ public final class DDMcpDatabaseAuthentication {
             if ((username == null) != (password == null)) {
                 throw new IllegalArgumentException("Username and password must be supplied together");
             }
+            if (functionId.isBlank() || functionId.length() > 256) {
+                throw new IllegalArgumentException("Invalid database authentication function ID");
+            }
+            if (username != null && (username.isBlank() || username.length() > 1024 || password.length() > 4096)) {
+                throw new IllegalArgumentException("Invalid database credentials");
+            }
         }
 
         @Override
@@ -69,26 +75,26 @@ public final class DDMcpDatabaseAuthentication {
                 throw new JsonParseException("Expected a database authentication request object");
             }
             var fields = json.getAsJsonObject();
-            String text = stringField(context, fields, "requestId");
+            String text = readString(fields.get("requestId"), "requestId");
             return new Request(
-                stringField(context, fields, "functionId"),
+                readString(fields.get("functionId"), "functionId"),
                 text == null ? null : requireRequestId(text),
-                stringField(context, fields, "username"),
-                stringField(context, fields, "password")
+                readString(fields.get("username"), "username"),
+                readString(fields.get("password"), "password")
             );
         }
 
-        @Nullable
-        private static String stringField(@NotNull JsonDeserializationContext context, @NotNull JsonObject fields, @NotNull String name) {
-            JsonElement value = fields.get(name);
-            if (value == null || value.isJsonNull()) {
-                return null;
-            }
-            if (value instanceof JsonPrimitive primitive && primitive.isString()) {
-                return context.deserialize(value, String.class);
-            }
-            throw new JsonParseException("Expected a string for " + name);
+    }
+
+    @Nullable
+    private static String readString(@Nullable JsonElement value, @NotNull String name) {
+        if (value == null || value.isJsonNull()) {
+            return null;
         }
+        if (value instanceof JsonPrimitive primitive && primitive.isString()) {
+            return primitive.getAsString();
+        }
+        throw new JsonParseException("Expected a string for " + name);
     }
 
     @JsonAdapter(value = ResponseDeserializer.class, nullSafe = false)
@@ -104,18 +110,18 @@ public final class DDMcpDatabaseAuthentication {
     private static final class ResponseDeserializer implements JsonDeserializer<Response> {
         private record Fields(
             @SerializedName(value = "status", alternate = "Status") Status status,
-            @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) String connectionName
+            @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) JsonElement connectionName
         ) {
         }
 
         @Override
         @NotNull
         public Response deserialize(@NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context) {
-            if (json.isJsonNull()) {
+            if (!json.isJsonObject()) {
                 throw new JsonParseException("Expected a database authentication response object");
             }
             Fields fields = context.deserialize(json, Fields.class);
-            return new Response(fields.status(), fields.connectionName());
+            return new Response(fields.status(), readString(fields.connectionName(), "connectionName"));
         }
     }
 

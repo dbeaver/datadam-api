@@ -184,6 +184,29 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void invalidCredentialLengthsAndBlankIdentifiersFailBeforeTheDriver() {
+        var valid = new DDMcpDatabaseAuthentication.Request("query", UUID.randomUUID(), "test-user", "");
+        Assertions.assertEquals(valid, gson.fromJson(gson.toJson(valid), DDMcpDatabaseAuthentication.Request.class));
+        for (var invalid : Map.of("functionId", " ", "username", " ", "password", "x".repeat(4097)).entrySet()) {
+            var json = gson.toJsonTree(valid).getAsJsonObject();
+            json.addProperty(invalid.getKey(), invalid.getValue());
+            Assertions.assertThrows(IllegalArgumentException.class, () -> gson.fromJson(json, DDMcpDatabaseAuthentication.Request.class));
+        }
+        var longUsername = gson.toJsonTree(valid).getAsJsonObject();
+        longUsername.addProperty("username", "x".repeat(1025));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> gson.fromJson(longUsername, DDMcpDatabaseAuthentication.Request.class));
+    }
+
+    @Test
+    void rejectsNonStringNamesUnderEveryResponseAlias() {
+        for (String alias : List.of("connectionName", "connection_name", "ConnectionName")) {
+            var json = JsonParser.parseString("{\"status\":\"CONNECTED\"}").getAsJsonObject();
+            json.addProperty(alias, false);
+            Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(json, DDMcpDatabaseAuthentication.Response.class));
+        }
+    }
+
+    @Test
     void databaseAuthenticationHasItsOwnRpcContract() throws NoSuchMethodException {
         Assertions.assertThrows(NoSuchMethodException.class, () ->
             DDMcpFunctionService.class.getMethod("authenticateDatabase", DDMcpDatabaseAuthentication.Request.class));
