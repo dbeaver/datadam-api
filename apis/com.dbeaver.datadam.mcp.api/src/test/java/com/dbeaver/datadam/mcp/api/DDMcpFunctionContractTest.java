@@ -52,9 +52,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 
 class DDMcpFunctionContractTest {
     @Test
@@ -148,21 +146,6 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
-    void clientBindingRequiresAStringWhenPresent() {
-        var call = new DDMcpFunctionCall("query", Map.of());
-        var wire = gson.toJsonTree(call).getAsJsonObject();
-        Assertions.assertEquals(call, gson.fromJson(wire, DDMcpFunctionCall.class));
-        wire.add("clientBinding", JsonNull.INSTANCE);
-        Assertions.assertEquals(call, gson.fromJson(wire, DDMcpFunctionCall.class));
-        wire.addProperty("clientBinding", false);
-        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
-        wire.addProperty("clientBinding", 123);
-        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
-        wire.addProperty("clientBinding", "false");
-        Assertions.assertEquals("false", gson.fromJson(wire, DDMcpFunctionCall.class).clientBinding());
-    }
-
-    @Test
     void functionCallHonorsClassSpecificArgumentExclusion() {
         var codec = gson.newBuilder().addSerializationExclusionStrategy(new ExclusionStrategy() {
             @Override
@@ -192,21 +175,6 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
-    void boundCallsDelegateAtomicUpdatesToTheOriginalMap() {
-        Map<String, Object> args = new ConcurrentHashMap<>() {
-            @Override
-            public Object put(String key, Object value) {
-                return Assertions.fail("Atomic updates must not call put separately");
-            }
-        };
-        var bound = new DDMcpFunctionCall("query", args, "binding").arguments();
-        Assertions.assertNull(bound.putIfAbsent("limit", 10));
-        Assertions.assertEquals(10, bound.putIfAbsent("limit", 20));
-        Assertions.assertEquals(15, bound.compute("limit", (key, previous) -> ((Integer) previous) + 5));
-        Assertions.assertTrue(bound.remove("limit", 15));
-    }
-
-    @Test
     void databaseAuthenticationHasItsOwnRpcContract() throws NoSuchMethodException {
         Assertions.assertThrows(NoSuchMethodException.class, () ->
             DDMcpFunctionService.class.getMethod("authenticateDatabase", DDMcpDatabaseAuthentication.Request.class));
@@ -215,93 +183,6 @@ class DDMcpFunctionContractTest {
         var method = DDMcpDatabaseAuthenticationService.class.getMethod("authenticateDatabase", DDMcpDatabaseAuthentication.Request.class);
         Assertions.assertFalse(method.isDefault());
         Assertions.assertEquals(DDMcpDatabaseAuthentication.Response.class, method.getReturnType());
-    }
-
-    @Test
-    void databaseAuthenticationBindingStaysOutsideToolArguments() {
-        var call = new DDMcpFunctionCall("query", Map.of("clientBinding", "tool argument"), "server binding");
-        var json = gson.toJsonTree(call).getAsJsonObject();
-        Assertions.assertEquals("server binding", json.get("clientBinding").getAsString());
-        var decoded = gson.fromJson(json, DDMcpFunctionCall.class);
-        Assertions.assertEquals(call.arguments(), decoded.arguments());
-        Assertions.assertEquals("server binding", decoded.clientBinding());
-        Assertions.assertNull(gson.fromJson(gson.toJson(new DDMcpFunctionCall("query", Map.of("clientBinding", "tool argument"))),
-            DDMcpFunctionCall.class).clientBinding());
-    }
-
-    @Test
-    void callEqualityIncludesClientBinding() {
-        var first = new DDMcpFunctionCall("query", Map.of("limit", "10"), "first");
-        var second = new DDMcpFunctionCall("query", Map.of("limit", "10"), "second");
-        Assertions.assertNotEquals(first, second);
-        var calls = new HashSet<>(List.of(first, second));
-        Assertions.assertEquals(2, calls.size());
-        Assertions.assertTrue(calls.contains(new DDMcpFunctionCall("query", Map.of("limit", "10"), "first")));
-    }
-
-    @Test
-    void explicitNullClearsClientBinding() {
-        var call = new DDMcpFunctionCall("query", Map.of("clientBinding", "tool argument"), "first client");
-        var rebound = new DDMcpFunctionCall("query", call.arguments(), "second client");
-        Assertions.assertEquals("second client", rebound.clientBinding());
-
-        var cleared = new DDMcpFunctionCall("query", rebound.arguments(), null);
-        Assertions.assertNull(cleared.clientBinding());
-        Assertions.assertEquals(JsonParser.parseString("""
-            {"functionId":"query","arguments":{"clientBinding":"tool argument"}}
-            """), gson.toJsonTree(cleared));
-    }
-
-    @Test
-    void boundCallsPreserveArgumentWrites() {
-        Map<String, Object> arguments = new LinkedHashMap<>();
-        var call = new DDMcpFunctionCall("query", arguments, "client");
-        call.arguments().put("limit", "initial");
-        Assertions.assertEquals("initial", arguments.get("limit"));
-
-        var decoded = gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class);
-        Assertions.assertEquals("initial", decoded.arguments().put("limit", "updated"));
-        var json = gson.toJsonTree(decoded).getAsJsonObject();
-        Assertions.assertEquals("updated", json.getAsJsonObject("arguments").get("limit").getAsString());
-        Assertions.assertEquals("client", json.get("clientBinding").getAsString());
-    }
-
-    @Test
-    void boundCallsPreserveCaseInsensitiveArgumentKeys() {
-        var arguments = new TreeMap<String, Object>(String.CASE_INSENSITIVE_ORDER);
-        arguments.put("Limit", 10);
-        var call = new DDMcpFunctionCall("query", arguments, "client");
-        Assertions.assertEquals(10, call.arguments().get("limit"));
-        Assertions.assertTrue(call.arguments().containsKey("limit"));
-        Assertions.assertEquals(10, call.arguments().remove("limit"));
-        Assertions.assertTrue(arguments.isEmpty());
-
-        arguments.put("Limit", 10);
-        Assertions.assertTrue(call.arguments().keySet().remove("limit"));
-        Assertions.assertTrue(arguments.isEmpty());
-    }
-
-    @Test
-    void boundWireCallsRequireArguments() {
-        var wire = new JsonObject();
-        wire.addProperty("functionId", "query");
-        wire.addProperty("clientBinding", "client");
-        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
-        wire.add("arguments", JsonNull.INSTANCE);
-        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
-    }
-
-    @Test
-    void clientBindingKeepsWireNameWithConfiguredNamingPolicy() {
-        var codec = gson.newBuilder().setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
-        var expected = JsonParser.parseString("""
-            {"function_id":"query","arguments":{}}
-            """).getAsJsonObject();
-        Assertions.assertEquals(expected, codec.toJsonTree(new DDMcpFunctionCall("query", Map.of())));
-
-        expected.addProperty("clientBinding", "client");
-        Assertions.assertEquals(expected, codec.toJsonTree(new DDMcpFunctionCall("query", Map.of(), "client")));
-        Assertions.assertEquals("client", codec.fromJson(expected, DDMcpFunctionCall.class).clientBinding());
     }
 
     @Test

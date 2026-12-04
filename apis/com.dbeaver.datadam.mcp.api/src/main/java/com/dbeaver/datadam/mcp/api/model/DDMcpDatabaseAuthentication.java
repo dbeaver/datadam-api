@@ -33,6 +33,8 @@ import java.util.Objects;
 import java.util.UUID;
 
 public final class DDMcpDatabaseAuthentication {
+    public static final String CLIENT_BINDING_FIELD = "clientBinding";
+
     private DDMcpDatabaseAuthentication() {
     }
 
