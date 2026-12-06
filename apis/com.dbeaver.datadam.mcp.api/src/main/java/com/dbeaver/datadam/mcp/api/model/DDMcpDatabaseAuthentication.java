@@ -33,6 +33,10 @@ import java.util.Objects;
 import java.util.UUID;
 
 public final class DDMcpDatabaseAuthentication {
+    /**
+     * Remote Dam metadata on a tool call, set by the MCP gateway after client authentication.
+     * A credential request uses the challenge ID to address the authorized pending session.
+     */
     public static final String CLIENT_BINDING_FIELD = "clientBinding";
 
     private DDMcpDatabaseAuthentication() {

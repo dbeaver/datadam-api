@@ -290,7 +290,10 @@ class DDMcpFunctionContractTest {
                 Assertions.assertEquals(Map.of(), arguments);
             }
         }
-        Assertions.assertFalse(gson.toJsonTree(call).getAsJsonObject().has("clientBinding"));
+        var boundWire = gson.toJsonTree(call).getAsJsonObject();
+        boundWire.addProperty(DDMcpDatabaseAuthentication.CLIENT_BINDING_FIELD, "gateway-binding");
+        Assertions.assertEquals(call, gson.fromJson(boundWire, DDMcpFunctionCall.class));
+        Assertions.assertFalse(gson.toJsonTree(call).getAsJsonObject().has(DDMcpDatabaseAuthentication.CLIENT_BINDING_FIELD));
         var result = gson.fromJson("{\"value\":\"ok\",\"error\":false}", DDMcpFunctionResult.class);
         Assertions.assertNull(DDMcpDatabaseAuthentication.requestId(result));
 
