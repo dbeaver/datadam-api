@@ -38,6 +38,7 @@ public final class DDMcpDatabaseAuthentication {
      * A credential request uses the challenge ID to address the authorized pending session.
      */
     public static final String CLIENT_BINDING_FIELD = "clientBinding";
+    public static final String REQUIRED_SESSION_FIELD = "requiredDatabaseSession";
 
     private DDMcpDatabaseAuthentication() {
     }
@@ -131,8 +132,13 @@ public final class DDMcpDatabaseAuthentication {
 
     public record Challenge(
         @JsonAdapter(RequestIdDeserializer.class)
-        @SerializedName("databaseAuthenticationRequestId") @NotNull UUID databaseAuthenticationRequestId
+        @SerializedName("databaseAuthenticationRequestId") @NotNull UUID databaseAuthenticationRequestId,
+        @SerializedName("authenticatedResume") @Nullable Boolean authenticatedResume
     ) {
+        public Challenge(@NotNull UUID databaseAuthenticationRequestId) {
+            this(databaseAuthenticationRequestId, null);
+        }
+
         public Challenge {
             Objects.requireNonNull(databaseAuthenticationRequestId, "databaseAuthenticationRequestId");
         }
@@ -178,6 +184,16 @@ public final class DDMcpDatabaseAuthentication {
             return parseRequestId(id.getAsString());
         }
         return null;
+    }
+
+    public static boolean supportsAuthenticatedResume(@NotNull DDMcpFunctionResult result) {
+        return switch (result.value()) {
+            case Challenge challenge -> Boolean.TRUE.equals(challenge.authenticatedResume());
+            case Map<?, ?> fields -> Boolean.TRUE.equals(fields.get("authenticatedResume"));
+            case JsonObject fields -> fields.get("authenticatedResume") instanceof JsonPrimitive flag && flag.isBoolean()
+                && flag.getAsBoolean();
+            case null, default -> false;
+        };
     }
 
     @Nullable

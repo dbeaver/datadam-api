@@ -36,4 +36,9 @@ public interface DDMcpFunctionService extends DDRemoteService {
 
     @NotNull
     DDMcpFunctionResult callFunction(@NotNull DDMcpFunctionCall call) throws DDMcpFunctionException;
+
+    interface Authenticated extends DDMcpFunctionService {
+        @NotNull
+        DDMcpFunctionResult callAuthenticatedFunction(@NotNull DDMcpFunctionCall call) throws DDMcpFunctionException;
+    }
 }
