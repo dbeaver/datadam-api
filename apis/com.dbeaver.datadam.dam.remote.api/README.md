@@ -213,17 +213,21 @@ offset, then 1 to 32 KiB of raw data. The UUID and offset use big-endian byte or
 delimits the data; there is no Base64 or chunk count. Transfer state, routing, and credit enforcement sit above the
 codec.
 
-`DDRemoteDamStreamReceiver` owns one inbound transfer and its fixed-size receive buffer. Receiving a chunk
-advances the acknowledgement but not the limit. Reading from the buffer can return a larger limit to send back.
-`read` does not wait for data: zero means no progress, and `-1` means a valid `stream.end` was received and the buffer
-is empty. A failed, cancelled, or prematurely closed transfer throws on read instead. The receiver does not send
-messages, run an executor, or manage the combined receive budget of a connection.
+`DDRemoteDamStreams` holds the stream state of one connection. It routes frames by active `transferId` and limits
+the number of incoming and outgoing transfers together. An incoming window is reserved against the connection's
+receive budget before credit is granted. The reservation is kept until the last buffered byte is read after `END`,
+or released immediately on failure, cancellation, or close. Frames that arrive after a transfer is removed
+cannot recreate it. A data chunk for a removed transfer is dropped without releasing more credit. Outgoing frame
+buffering remains the responsibility of the connection's writer.
 
-`DDRemoteDamStreamSender` owns the send position of one outbound transfer. Before reading a source, the caller
-checks `writableBytes()` for the maximum size of the next chunk. The caller uses one producer and sends its chunks
-in order. Credit and acknowledgement updates are independent and never move backwards. `end()` marks the end of
-the source; it neither waits for an acknowledgement nor confirms that the destination consumed the data. A late
-acknowledgement can still be recorded, but never reopens a stopped transfer.
+`Incoming.read()` does not wait for data: zero means no progress, and `-1` means a valid `stream.end` was received
+and the buffer is empty. A failed, cancelled, or prematurely closed transfer throws on read instead. Receiving a
+chunk advances the acknowledgement but not the limit. Reading from the buffer can return a larger limit to send back.
+
+Before reading a source, the caller checks `Outgoing.writableBytes()` for the maximum size of the next chunk.
+The caller uses one producer and sends its chunks in order. Credit and acknowledgement updates are independent
+and never move backwards. `Outgoing.end()` marks the end of the source; it neither waits for an acknowledgement
+nor confirms that the destination consumed the data. The stream state does not send messages or run an executor.
 
 ## Typed RPC
 

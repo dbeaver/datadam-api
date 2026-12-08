@@ -22,7 +22,7 @@ import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Cr
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.End;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Error;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Start;
-import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamReceiver.Read;
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreams.Read;
 import org.jkiss.code.NotNull;
 import org.junit.jupiter.api.Test;
 

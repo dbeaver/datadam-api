@@ -27,7 +27,7 @@ import org.jkiss.code.NotNull;
 import java.nio.ByteBuffer;
 import java.util.UUID;
 
-public final class DDRemoteDamStreamSender implements AutoCloseable {
+final class DDRemoteDamStreamSender implements AutoCloseable {
     private final Start start;
     private final long maxOffset;
     private long limitOffset;
@@ -35,12 +35,12 @@ public final class DDRemoteDamStreamSender implements AutoCloseable {
     private long sentOffset;
     private boolean closed;
 
-    public DDRemoteDamStreamSender(@NotNull Start start) {
+    DDRemoteDamStreamSender(@NotNull Start start) {
         this.start = start;
         this.maxOffset = start.totalBytes() == null ? Long.MAX_VALUE : start.totalBytes();
     }
 
-    public synchronized void receive(@NotNull Credit credit) {
+    synchronized void receive(@NotNull Credit credit) {
         requireTransfer(credit.transferId());
         Long acknowledged = credit.receivedOffset();
         if (acknowledged != null && acknowledged > sentOffset) {
@@ -54,11 +54,11 @@ public final class DDRemoteDamStreamSender implements AutoCloseable {
         }
     }
 
-    public synchronized long receivedOffset() {
+    synchronized long receivedOffset() {
         return receivedOffset;
     }
 
-    public synchronized int writableBytes() {
+    synchronized int writableBytes() {
         if (closed) {
             return 0;
         }
@@ -67,7 +67,7 @@ public final class DDRemoteDamStreamSender implements AutoCloseable {
     }
 
     @NotNull
-    public synchronized Chunk chunk(@NotNull ByteBuffer data) {
+    synchronized Chunk chunk(@NotNull ByteBuffer data) {
         requireOpen();
         int size = data.remaining();
         if (size == 0 || size > writableBytes()) {
@@ -79,7 +79,7 @@ public final class DDRemoteDamStreamSender implements AutoCloseable {
     }
 
     @NotNull
-    public synchronized End end() {
+    synchronized End end() {
         requireOpen();
         if (start.totalBytes() != null && sentOffset != maxOffset) {
             throw new IllegalStateException("Unexpected stream length");
@@ -88,12 +88,12 @@ public final class DDRemoteDamStreamSender implements AutoCloseable {
         return new End(start.transferId(), sentOffset);
     }
 
-    public synchronized void fail(@NotNull Error error) {
+    synchronized void fail(@NotNull Error error) {
         requireTransfer(error.transferId());
         closed = true;
     }
 
-    public synchronized void cancel(@NotNull Cancel cancel) {
+    synchronized void cancel(@NotNull Cancel cancel) {
         requireTransfer(cancel.transferId());
         closed = true;
     }

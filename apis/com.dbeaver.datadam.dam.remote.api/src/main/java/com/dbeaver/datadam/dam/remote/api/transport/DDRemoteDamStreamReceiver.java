@@ -22,6 +22,7 @@ import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Cr
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.End;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Error;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Start;
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreams.Read;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -30,7 +31,7 @@ import java.nio.ByteBuffer;
 import java.util.Objects;
 import java.util.UUID;
 
-public final class DDRemoteDamStreamReceiver implements AutoCloseable {
+final class DDRemoteDamStreamReceiver implements AutoCloseable {
     private static final Read NO_DATA = new Read(0, null);
     private static final Read EOF = new Read(-1, null);
 
@@ -47,7 +48,7 @@ public final class DDRemoteDamStreamReceiver implements AutoCloseable {
     @Nullable
     private String failure;
 
-    public DDRemoteDamStreamReceiver(@NotNull Start start, int windowBytes) {
+    DDRemoteDamStreamReceiver(@NotNull Start start, int windowBytes) {
         if (windowBytes <= 0) {
             throw new IllegalArgumentException("Expected a positive stream window");
         }
@@ -59,12 +60,12 @@ public final class DDRemoteDamStreamReceiver implements AutoCloseable {
     }
 
     @NotNull
-    public Credit initialCredit() {
+    Credit initialCredit() {
         return new Credit(start.transferId(), (long) capacity, null);
     }
 
     @NotNull
-    public synchronized Credit receive(@NotNull Chunk chunk) {
+    synchronized Credit receive(@NotNull Chunk chunk) {
         requireOpen(chunk.transferId());
         ByteBuffer bytes = chunk.bytes();
         int size = bytes.remaining();
@@ -81,7 +82,7 @@ public final class DDRemoteDamStreamReceiver implements AutoCloseable {
     }
 
     @NotNull
-    public synchronized Read read(@NotNull ByteBuffer target) throws IOException {
+    synchronized Read read(@NotNull ByteBuffer target) throws IOException {
         if (failure != null) {
             throw new IOException(failure);
         }
@@ -104,7 +105,7 @@ public final class DDRemoteDamStreamReceiver implements AutoCloseable {
         return new Read(count, ended ? null : grant());
     }
 
-    public synchronized void end(@NotNull End end) {
+    synchronized void end(@NotNull End end) {
         requireOpen(end.transferId());
         if (end.bytesSent() != receivedOffset || start.totalBytes() != null && receivedOffset != maxOffset) {
             throw new IllegalArgumentException("Stream ended with an unexpected length");
@@ -115,12 +116,12 @@ public final class DDRemoteDamStreamReceiver implements AutoCloseable {
         }
     }
 
-    public synchronized void fail(@NotNull Error error) {
+    synchronized void fail(@NotNull Error error) {
         requireOpen(error.transferId());
         stop("Remote stream failed");
     }
 
-    public synchronized void cancel(@NotNull Cancel cancel) {
+    synchronized void cancel(@NotNull Cancel cancel) {
         requireOpen(cancel.transferId());
         stop("Remote stream was cancelled");
     }
@@ -130,6 +131,14 @@ public final class DDRemoteDamStreamReceiver implements AutoCloseable {
         if (failure == null && (!ended || buffered != 0)) {
             stop("Stream closed before all data was read");
         }
+    }
+
+    int capacity() {
+        return capacity;
+    }
+
+    synchronized boolean finished() {
+        return buffer == null;
     }
 
     @Nullable
@@ -165,8 +174,5 @@ public final class DDRemoteDamStreamReceiver implements AutoCloseable {
     private void release() {
         buffer = null;
         buffered = 0;
-    }
-
-    public record Read(int bytesRead, @Nullable Credit credit) {
     }
 }
