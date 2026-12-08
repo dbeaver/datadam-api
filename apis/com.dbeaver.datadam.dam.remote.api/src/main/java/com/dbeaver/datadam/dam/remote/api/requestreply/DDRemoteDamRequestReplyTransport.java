@@ -63,6 +63,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     private final String replyPrefix;
     private final Sender sender;
     private final TopicSubscriber subscriber;
+    private final boolean exchangeReplies;
     @Nullable
     private final DDRemoteDamChannel channel;
     @Nullable
@@ -84,14 +85,15 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     }
 
     public DDRemoteDamRequestReplyTransport(@NotNull String topic, @NotNull Sender sender, @NotNull TopicSubscriber subscriber) {
-        this(topic, sender, subscriber, null);
+        this(topic, sender, subscriber, null, false);
     }
 
     private DDRemoteDamRequestReplyTransport(
         @NotNull String topic,
         @NotNull Sender sender,
         @NotNull TopicSubscriber subscriber,
-        @Nullable DDRemoteDamChannel channel
+        @Nullable DDRemoteDamChannel channel,
+        boolean exchangeReplies
     ) {
         if (topic.isBlank() || topic.length() > 256) {
             throw new IllegalArgumentException("Expected a nonblank request/reply topic of at most 256 characters");
@@ -101,12 +103,20 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         this.sender = Objects.requireNonNull(sender);
         this.subscriber = Objects.requireNonNull(subscriber);
         this.channel = channel;
+        this.exchangeReplies = exchangeReplies;
     }
 
     @NotNull
     public static DDRemoteDamRequestReplyTransport forChannel(@NotNull DDRemoteDamChannel channel, @NotNull String topic) {
         Objects.requireNonNull(channel);
-        return new DDRemoteDamRequestReplyTransport(topic, channel::send, channel::subscribe, channel);
+        return new DDRemoteDamRequestReplyTransport(topic, channel::send, channel::subscribe, channel, false);
+    }
+
+    @NotNull
+    public static DDRemoteDamRequestReplyTransport forExchange(
+        @NotNull String topic, @NotNull Sender sender, @NotNull TopicSubscriber subscriber
+    ) {
+        return new DDRemoteDamRequestReplyTransport(topic, sender, subscriber, null, true);
     }
 
     @Override
@@ -128,7 +138,9 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                 opened.requireReady();
                 opened.add(channel.observeState(opened::state));
             }
-            opened.add(subscriber.subscribe(opened.replyTopic, (session, message) -> opened.receive(session, message, false, sender)));
+            if (!exchangeReplies) {
+                opened.add(subscriber.subscribe(opened.replyTopic, (session, message) -> opened.receive(session, message, false, sender)));
+            }
             opened.add(subscriber.subscribe(topic, opened.requestListener()));
             if (channel != null) {
                 opened.state(channel.getStatus());
