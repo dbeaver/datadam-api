@@ -25,13 +25,8 @@ public sealed interface DDRemoteDamRegistrationRequest
 
     record Hello(
         @NotNull DDRemoteDamHandshakeRequest request,
-        @NotNull DDRemoteDamSecret damSecret,
-        boolean streaming
+        @NotNull DDRemoteDamSecret damSecret
     ) implements DDRemoteDamRegistrationRequest {
-        public Hello(@NotNull DDRemoteDamHandshakeRequest request, @NotNull DDRemoteDamSecret damSecret) {
-            this(request, damSecret, false);
-        }
-
         public Hello {
             Objects.requireNonNull(request);
             Objects.requireNonNull(damSecret);
@@ -40,14 +35,9 @@ public sealed interface DDRemoteDamRegistrationRequest
 
     record Resume(
         @NotNull String damSessionId,
-        @NotNull DDRemoteDamSecret damSecret,
-        boolean streaming
+        @NotNull DDRemoteDamSecret damSecret
     ) implements DDRemoteDamRegistrationRequest {
         static final int MAX_SESSION_ID_LENGTH = 256;
-
-        public Resume(@NotNull String damSessionId, @NotNull DDRemoteDamSecret damSecret) {
-            this(damSessionId, damSecret, false);
-        }
 
         public Resume {
             Objects.requireNonNull(damSecret);

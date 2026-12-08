@@ -63,8 +63,6 @@ public final class DDRemoteDamProtocol {
     private static final String FIELD_TYPE = "type";
     private static final String FIELD_PAYLOAD = "payload";
     private static final String FIELD_PROTOCOL_VERSION = "protocolVersion";
-    private static final String FIELD_STREAMING = "streaming";
-    private static final String FIELD_AUTHENTICATION_REFRESH = "authenticationRefresh";
     private static final String FIELD_APP_DEPLOYMENT_ID = "appDeploymentId";
     private static final String FIELD_APP_INSTANCE_ID = "appInstanceId";
     private static final String FIELD_WORKSPACE_ID = "workspaceId";
@@ -153,26 +151,19 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     public static String encodeHandshakeRequest(@NotNull DDRemoteDamHandshakeRequest hello) {
-        return envelope(TYPE_HANDSHAKE_REQUEST, writeHandshakePayload(hello, false)).toString();
+        return envelope(TYPE_HANDSHAKE_REQUEST, writeHandshakePayload(hello)).toString();
     }
 
     @NotNull
     public static String encodeHandshakeRequest(@NotNull DDRemoteDamHandshakeRequest hello, @NotNull DDRemoteDamSecret damSecret) {
-        return encodeHandshakeRequest(hello, damSecret, false);
-    }
-
-    @NotNull
-    public static String encodeHandshakeRequest(
-        @NotNull DDRemoteDamHandshakeRequest hello, @NotNull DDRemoteDamSecret damSecret, boolean streaming
-    ) {
-        JsonObject payload = writeHandshakePayload(hello, streaming);
+        JsonObject payload = writeHandshakePayload(hello);
         payload.addProperty(FIELD_DAM_SECRET, damSecret.value());
         return envelope(TYPE_HANDSHAKE_REQUEST, payload).toString();
     }
 
     @NotNull
-    private static JsonObject writeHandshakePayload(@NotNull DDRemoteDamHandshakeRequest hello, boolean streaming) {
-        JsonObject payload = versionedPayload(streaming);
+    private static JsonObject writeHandshakePayload(@NotNull DDRemoteDamHandshakeRequest hello) {
+        JsonObject payload = versionedPayload();
         payload.addProperty(FIELD_APP_DEPLOYMENT_ID, hello.appDeploymentId());
         payload.addProperty(FIELD_APP_INSTANCE_ID, hello.appInstanceId());
         payload.addProperty(FIELD_WORKSPACE_ID, hello.workspaceId());
@@ -187,7 +178,7 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     public static String encodeReconnectRequest(@NotNull DDRemoteDamRegistrationRequest.Resume request) {
-        JsonObject payload = versionedPayload(request.streaming());
+        JsonObject payload = versionedPayload();
         payload.addProperty(FIELD_DAM_SESSION_ID, request.damSessionId());
         payload.addProperty(FIELD_DAM_SECRET, request.damSecret().value());
         return envelope(TYPE_RECONNECT_REQUEST, payload).toString();
@@ -208,15 +199,13 @@ public final class DDRemoteDamProtocol {
         return switch (readString(envelope, FIELD_TYPE)) {
             case TYPE_HANDSHAKE_REQUEST -> {
                 DDRemoteDamHandshakeRequest hello = readHandshakeRequest(payload);
-                boolean streaming = readFlag(payload, FIELD_STREAMING);
                 yield payload.has(FIELD_DAM_SECRET)
-                    ? new DDRemoteDamRegistrationRequest.Hello(hello, readDamSecret(payload), streaming)
+                    ? new DDRemoteDamRegistrationRequest.Hello(hello, readDamSecret(payload))
                     : hello;
             }
             case TYPE_RECONNECT_REQUEST -> {
                 requireVersion(payload);
-                yield new DDRemoteDamRegistrationRequest.Resume(readString(payload, FIELD_DAM_SESSION_ID), readDamSecret(payload),
-                    readFlag(payload, FIELD_STREAMING));
+                yield new DDRemoteDamRegistrationRequest.Resume(readString(payload, FIELD_DAM_SESSION_ID), readDamSecret(payload));
             }
             default -> throw new IllegalArgumentException("Expected a registration request");
         };
@@ -247,12 +236,12 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     public static String encodeHandshakeResponse(@NotNull DDRemoteDamHandshakeResponse ready) {
-        JsonObject payload = versionedPayload(ready.streaming());
+        JsonObject payload = versionedPayload();
         payload.addProperty(FIELD_DAM_SESSION_ID, ready.damSessionId());
         payload.addProperty(FIELD_ACCOUNT_ID, ready.accountId().toString());
         payload.add("settings", new Gson().toJsonTree(ready.settings()));
         if (ready.authenticationRefresh()) {
-            payload.addProperty(FIELD_AUTHENTICATION_REFRESH, true);
+            payload.addProperty("authenticationRefresh", true);
         }
         return envelope(TYPE_HANDSHAKE_RESPONSE, payload).toString();
     }
@@ -270,20 +259,20 @@ public final class DDRemoteDamProtocol {
             settings = new DDRemoteDamSettings(readSettings(value.getAsJsonObject().get("account")),
                 readSettings(value.getAsJsonObject().get("dam")));
         }
-        boolean authenticationRefresh = readFlag(payload, FIELD_AUTHENTICATION_REFRESH);
-        boolean streaming = readFlag(payload, FIELD_STREAMING);
+        JsonElement authenticationRefresh = payload.get("authenticationRefresh");
+        if (authenticationRefresh != null
+            && (!authenticationRefresh.isJsonPrimitive() || !authenticationRefresh.getAsJsonPrimitive().isBoolean())) {
+            throw new IllegalArgumentException("Expected an authenticationRefresh boolean");
+        }
         UUID accountId = UUID.fromString(readString(payload, FIELD_ACCOUNT_ID));
         return new DDRemoteDamHandshakeResponse(readString(payload, FIELD_DAM_SESSION_ID), settings,
-            authenticationRefresh, accountId, streaming);
+            authenticationRefresh != null && authenticationRefresh.getAsBoolean(), accountId);
     }
 
     @NotNull
-    private static JsonObject versionedPayload(boolean streaming) {
+    private static JsonObject versionedPayload() {
         var payload = new JsonObject();
         payload.addProperty(FIELD_PROTOCOL_VERSION, PROTOCOL_VERSION);
-        if (streaming) {
-            payload.addProperty(FIELD_STREAMING, true);
-        }
         return payload;
     }
 
@@ -292,17 +281,6 @@ public final class DDRemoteDamProtocol {
             || !version.isNumber() || !Integer.toString(PROTOCOL_VERSION).equals(version.getAsString())) {
             throw new VersionMismatchException();
         }
-    }
-
-    private static boolean readFlag(@NotNull JsonObject payload, @NotNull String field) {
-        JsonElement value = payload.get(field);
-        if (value == null) {
-            return false;
-        }
-        if (!(value instanceof JsonPrimitive flag) || !flag.isBoolean()) {
-            throw new IllegalArgumentException("Expected a boolean for " + field);
-        }
-        return flag.getAsBoolean();
     }
 
     @NotNull

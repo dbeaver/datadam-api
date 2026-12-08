@@ -25,15 +25,8 @@ public record DDRemoteDamHandshakeResponse(
     @NotNull String damSessionId,
     @NotNull DDRemoteDamSettings settings,
     boolean authenticationRefresh,
-    @NotNull UUID accountId,
-    boolean streaming
+    @NotNull UUID accountId
 ) {
-    public DDRemoteDamHandshakeResponse(
-        @NotNull String damSessionId, @NotNull DDRemoteDamSettings settings, boolean authenticationRefresh, @NotNull UUID accountId
-    ) {
-        this(damSessionId, settings, authenticationRefresh, accountId, false);
-    }
-
     public DDRemoteDamHandshakeResponse {
         Objects.requireNonNull(settings);
         Objects.requireNonNull(accountId);
