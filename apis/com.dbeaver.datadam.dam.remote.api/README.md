@@ -219,6 +219,12 @@ advances the acknowledgement but not the limit. Reading from the buffer can retu
 is empty. A failed, cancelled, or prematurely closed transfer throws on read instead. The receiver does not send
 messages, run an executor, or manage the combined receive budget of a connection.
 
+`DDRemoteDamStreamSender` owns the send position of one outbound transfer. Before reading a source, the caller
+checks `writableBytes()` for the maximum size of the next chunk. The caller uses one producer and sends its chunks
+in order. Credit and acknowledgement updates are independent and never move backwards. `end()` marks the end of
+the source; it neither waits for an acknowledgement nor confirms that the destination consumed the data. A late
+acknowledgement can still be recorded, but never reopens a stopped transfer.
+
 ## Typed RPC
 
 Service contracts are grouped by their implementation side: `service.desktop` for Desktop and `service.web` for
