@@ -9,8 +9,13 @@ See [Messaging](MESSAGING.md) for the neutral request/reply and typed RPC contra
 
 ## Session identity and handshake
 
+On `/ws`, `hello` and `resume` carry the integer `protocolVersion: 1` (`DDRemoteDamProtocol.PROTOCOL_VERSION`)
+in their payload. The server confirms it in `ready`. A missing or incompatible version closes the upgraded socket
+with code `1002` (`PROTOCOL_ERROR`) before registration or resume. Desktop does not accept `ready` without the
+expected version. Application messages do not repeat the protocol version.
+
 `DDRemoteDamHandshakeRequest` holds `hello` metadata: `appDeploymentId`, `appInstanceId`, `workspaceId`,
-`clientDamId`, `product`, and `version`, in that constructor order. All six fields are mandatory.
+`clientDamId`, `product`, and the product `version`, in that constructor order. All six fields are mandatory.
 An optional seventh field, `suggestedName`, proposes an initial display name. The six-argument constructor and
 requests without this field remain supported; null means no suggestion and is omitted from encoded requests.
 When supplied, the name uses the same normalization and 256-Unicode-code-point limit as Account renames;
@@ -22,16 +27,16 @@ The desktop applies the settings snapshot before registering settings-dependent 
 `service.desktop.DDRemoteDamSettingsService` (`dbeaver.dam.settings`) for subsequent complete snapshots. A missing
 settings field from an older broker produces empty maps; MCP remains disabled until explicitly enabled for the DAM.
 Setting keys are declared in `DDRemoteDamSettingKeys`. Settings reads and writes use Account GraphQL.
-The WebSocket path is `/ws`. DBeaver sends `hello` to start a session, `resume` to reconnect to a session,
+DBeaver sends `hello` to start a session, `resume` to reconnect to a session,
 and `authenticate` to renew the access token on an open connection. The server replies to `hello` or `resume` with
-`ready`. Control messages have `type` and an object `payload`; application messages additionally have `topic` and
-may use any nonblank type, including the control type names.
+`ready`. Messages have `type` and an object `payload`. Topic messages also carry `topic` and may use any nonblank type,
+including the control type names. Direct application messages omit `topic` and cannot use a control type name.
 
 DBeaver includes the permanent `damSecret` in `hello` and reuses it for the same Dam in subsequent `hello` and `resume`
 requests. `DDRemoteDamSecret` represents 32 random bytes encoded as canonical unpadded URL-safe Base64.
 `encodeHandshakeRequest(metadata, damSecret)` adds the credential to `hello`, and `decodeRegistrationRequest` returns
-`DDRemoteDamRegistrationRequest.Hello` for that frame. The original encoder and registration decoder still support the
-legacy form without `damSecret`; `decodeHandshakeRequest` returns only metadata regardless of the credential field.
+`DDRemoteDamRegistrationRequest.Hello` for that frame. The metadata-only encoder and registration decoder still accept
+versioned frames without `damSecret`; `decodeHandshakeRequest` returns only metadata regardless of the credential field.
 The server requires the credential and uses the authenticated account and user to find the caller's Dam.
 An existing registration requires the same credential. `ready` never includes a secret.
 
@@ -68,10 +73,11 @@ session. Different application instances can have independent sessions for the s
 ### Reconnecting to a session
 
 After `hello`, `ready` contains a new `damSessionId`. After a connection loss, DBeaver opens a new authenticated
-WebSocket and sends `resume` (`DDRemoteDamRegistrationRequest.Resume`) with two required payload fields:
+WebSocket and sends `resume` (`DDRemoteDamRegistrationRequest.Resume`) with these required payload fields:
 
 | Field | Meaning |
 | --- | --- |
+| `protocolVersion` | Protocol version offered for the new connection. |
 | `damSessionId` | The ID returned in the initial `ready`. |
 | `damSecret` | The permanent credential sent in `hello`. |
 
