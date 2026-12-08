@@ -33,9 +33,19 @@ public interface MessagingRequestReplyTransport<P> {
         request.run();
     }
 
+    @FunctionalInterface
+    interface ReplySender<P> {
+        @NotNull
+        CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<P> reply);
+    }
+
     /** Receives endpoint messages and disconnection notifications. */
     interface Listener<P> {
         void onMessage(@NotNull MessagingRequestReplyMessage<P> message);
+
+        default void onRequest(@NotNull MessagingRequestReplyMessage<P> request, @NotNull ReplySender<P> replySender) {
+            onMessage(request);
+        }
 
         void onDisconnect();
     }

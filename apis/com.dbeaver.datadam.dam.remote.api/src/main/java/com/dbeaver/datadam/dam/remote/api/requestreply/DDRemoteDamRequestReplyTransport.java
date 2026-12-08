@@ -352,7 +352,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             }
             if (channel == null) {
                 try {
-                    listener.onMessage(frame);
+                    deliver(frame);
                 } catch (RuntimeException | Error e) {
                     try {
                         close();
@@ -363,6 +363,14 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                 }
             } else if (drain) {
                 drain();
+            }
+        }
+
+        private void deliver(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
+            if (message.type() == MessagingRequestReplyMessage.Type.REQUEST) {
+                listener.onRequest(message, DDRemoteDamRequestReplyTransport.this::send);
+            } else {
+                listener.onMessage(message);
             }
         }
 
@@ -399,7 +407,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                     if (delivery.message() == null) {
                         listener.onDisconnect();
                     } else {
-                        listener.onMessage(delivery.message());
+                        deliver(delivery.message());
                     }
                 }
             } catch (RuntimeException | Error e) {

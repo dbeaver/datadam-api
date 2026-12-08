@@ -62,7 +62,15 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         this.subscription = Objects.requireNonNull(transport.subscribe(endpointId, new MessagingRequestReplyTransport.Listener<>() {
             @Override
             public void onMessage(@NotNull MessagingRequestReplyMessage<P> message) {
-                receive(message);
+                receive(message, transport::send);
+            }
+
+            @Override
+            public void onRequest(
+                @NotNull MessagingRequestReplyMessage<P> request,
+                @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender
+            ) {
+                receive(request, replySender);
             }
 
             @Override
@@ -201,9 +209,12 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         }
     }
 
-    private void receive(@NotNull MessagingRequestReplyMessage<P> message) {
+    private void receive(
+        @NotNull MessagingRequestReplyMessage<P> message,
+        @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender
+    ) {
         if (message.type() == MessagingRequestReplyMessage.Type.REQUEST) {
-            accept(message);
+            accept(message, replySender);
             return;
         }
         synchronized (lock) {
@@ -224,7 +235,10 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         }
     }
 
-    private void accept(@NotNull MessagingRequestReplyMessage<P> message) {
+    private void accept(
+        @NotNull MessagingRequestReplyMessage<P> message,
+        @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender
+    ) {
         Incoming accepted = null;
         MessagingRequestReplyMessage.Error rejection = MessagingRequestReplyMessage.Error.OVERLOADED;
         synchronized (lock) {
@@ -238,7 +252,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
             if (handler == null) {
                 rejection = MessagingRequestReplyMessage.Error.NO_HANDLER;
             } else if (incoming.size() < options.maxConcurrentHandlers()) {
-                accepted = new Incoming(key, message, handler.requestHandler, generation);
+                accepted = new Incoming(key, message, handler.requestHandler, replySender, generation);
                 incoming.put(key, accepted);
             }
         }
@@ -253,12 +267,15 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                 }
             }
         }
-        sendReply(message.failure(rejection));
+        sendReply(message.failure(rejection), replySender);
     }
 
-    private void sendReply(@NotNull MessagingRequestReplyMessage<P> message) {
+    private void sendReply(
+        @NotNull MessagingRequestReplyMessage<P> message,
+        @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender
+    ) {
         try {
-            transport.send(message).whenComplete((ignored, error) -> {
+            replySender.send(message).whenComplete((ignored, error) -> {
                 if (error != null) {
                     log.log(Level.FINE, "Reply for request {0} could not be sent", message.requestId());
                 }
@@ -338,6 +355,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         private final RequestKey key;
         private final MessagingRequestReplyMessage<P> message;
         private final MessagingRequestHandler<P> requestHandler;
+        private final MessagingRequestReplyTransport.ReplySender<P> replySender;
         private final long acceptedGeneration;
         private final FutureTask<Void> task;
 
@@ -345,11 +363,13 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
             @NotNull RequestKey key,
             @NotNull MessagingRequestReplyMessage<P> message,
             @NotNull MessagingRequestHandler<P> requestHandler,
+            @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender,
             long acceptedGeneration
         ) {
             this.key = key;
             this.message = message;
             this.requestHandler = requestHandler;
+            this.replySender = replySender;
             this.acceptedGeneration = acceptedGeneration;
             this.task = new FutureTask<>(() -> {
                 process();
@@ -384,7 +404,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                 }
                 incoming.remove(key, this);
             }
-            sendReply(reply);
+            sendReply(reply, replySender);
         }
     }
 }

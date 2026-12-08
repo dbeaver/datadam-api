@@ -129,6 +129,18 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
             }
 
             @Override
+            public void onRequest(
+                @NotNull MessagingRequestReplyMessage<Map<String, Object>> request,
+                @NotNull ReplySender<Map<String, Object>> replySender
+            ) {
+                MessagingRequestReplyMessage<MessagingRpcMessage<Object>> decoded = decode(request);
+                if (decoded != null) {
+                    trace("received", decoded);
+                    listener.onRequest(decoded, reply -> send(reply, replySender));
+                }
+            }
+
+            @Override
             public void onDisconnect() {
                 log.log(Level.FINE, "RPC transport disconnected service={0}", topic);
                 listener.onDisconnect();
@@ -139,6 +151,14 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
     @Override
     @NotNull
     public CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> message) {
+        return send(message, delegate::send);
+    }
+
+    @NotNull
+    private CompletionStage<Void> send(
+        @NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> message,
+        @NotNull ReplySender<Map<String, Object>> sender
+    ) {
         if (!sendBudget.tryAcquire()) {
             return CompletableFuture.failedFuture(new MessagingRequestReplyException(MessagingRequestReplyException.Reason.OVERLOADED));
         }
@@ -152,7 +172,7 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
                 message.requestId(), message.replyTo(), message.type(),
                 payload == null ? null : encode(payload), message.error());
             CompletableFuture<Void> result = new CompletableFuture<>();
-            Objects.requireNonNull(delegate.send(frame)).whenComplete((ignored, error) -> {
+            Objects.requireNonNull(sender.send(frame)).whenComplete((ignored, error) -> {
                 sendBudget.release();
                 if (error == null) {
                     result.complete(null);

@@ -273,6 +273,42 @@ class MessagingRequestReplyEndpointTest {
     }
 
     @Test
+    void usesTheSenderOfEachIncomingRequestForRepliesCompletedOutOfOrder() throws Exception {
+        var transport = new MemoryTransport();
+        var queued = new ArrayList<Runnable>();
+        var firstReply = new CompletableFuture<MessagingRequestReplyMessage<String>>();
+        var secondReply = new CompletableFuture<MessagingRequestReplyMessage<String>>();
+        transport.requestExecutor = queued::add;
+        try (var endpoint = MessagingRequestReplyEndpoint.open(transport);
+             var registration = endpoint.handle(payload -> {
+                 if ("second".equals(payload)) {
+                     throw new IllegalStateException("Failed to handle request");
+                 }
+                 return "reply:" + payload;
+             })) {
+            var first = request("first");
+            var second = request("second");
+            var listener = transport.listeners.values().iterator().next();
+            listener.onRequest(first, reply -> {
+                firstReply.complete(reply);
+                return CompletableFuture.completedFuture(null);
+            });
+            listener.onRequest(second, reply -> {
+                secondReply.complete(reply);
+                return CompletableFuture.completedFuture(null);
+            });
+
+            assertEquals(2, queued.size());
+            queued.get(1).run();
+            assertEquals(second.failure(MessagingRequestReplyMessage.Error.HANDLER_FAILED), secondReply.getNow(null));
+            assertFalse(firstReply.isDone());
+            queued.getFirst().run();
+            assertEquals(first.response("reply:first"), firstReply.getNow(null));
+            assertTrue(transport.sent.isEmpty());
+        }
+    }
+
+    @Test
     void invokesTheHandlerInlineOnTheReceivingThreadAndReturnsANullResult() throws Exception {
         var transport = new MemoryTransport();
         var handlerThread = new AtomicReference<Thread>();
