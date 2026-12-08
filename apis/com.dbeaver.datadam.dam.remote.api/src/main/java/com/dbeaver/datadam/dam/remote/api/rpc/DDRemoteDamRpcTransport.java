@@ -29,6 +29,7 @@ import com.dbeaver.messaging.rpc.MessagingRpcTransport;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -152,6 +153,14 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
     @NotNull
     public CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> message) {
         return send(message, delegate::send);
+    }
+
+    @Override
+    @NotNull
+    public CompletionStage<Void> sendRequest(
+        @NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request, @NotNull Duration timeout
+    ) {
+        return send(request, frame -> delegate.sendRequest(frame, timeout));
     }
 
     @NotNull

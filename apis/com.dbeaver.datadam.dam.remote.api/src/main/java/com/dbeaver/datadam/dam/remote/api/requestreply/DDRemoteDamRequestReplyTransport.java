@@ -45,6 +45,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Semaphore;
+import java.util.function.Function;
 import java.util.function.Predicate;
 
 public final class DDRemoteDamRequestReplyTransport implements MessagingRequestReplyTransport<Map<String, Object>>, AutoCloseable {
@@ -154,6 +155,42 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     @NotNull
     public CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
         return send(message, sender);
+    }
+
+    @NotNull
+    public CompletionStage<Void> exchange(
+        @NotNull MessagingRequestReplyMessage<Map<String, Object>> request,
+        @NotNull Function<DDRemoteDamMessage, CompletionStage<Map<String, Object>>> exchange
+    ) {
+        if (request.type() != MessagingRequestReplyMessage.Type.REQUEST) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Expected a request"));
+        }
+        UUID requestId = request.requestId();
+        UUID endpointId = request.replyTo();
+        return send(request, message -> exchange.apply(message).thenAccept(body -> deliverResult(requestId, endpointId, body)));
+    }
+
+    private void deliverResult(@NotNull UUID requestId, @NotNull UUID endpointId, @NotNull Map<String, Object> body) {
+        if (body.size() != 1) {
+            throw new IllegalArgumentException("Expected a request result or error");
+        }
+        Object data = body.get(FIELD_DATA);
+        MessagingRequestReplyMessage<Map<String, Object>> reply;
+        if (body.containsKey(FIELD_DATA) && (data == null || data instanceof Map<?, ?>)) {
+            reply = new MessagingRequestReplyMessage<>(requestId, endpointId, MessagingRequestReplyMessage.Type.RESPONSE,
+                data == null ? null : DDRemoteDamPayload.copyOf((Map<?, ?>) data), null);
+        } else {
+            reply = new MessagingRequestReplyMessage<>(requestId, endpointId, MessagingRequestReplyMessage.Type.ERROR, null,
+                MessagingRequestReplyMessage.Error.valueOf(string(body, FIELD_ERROR)));
+        }
+        Registration opened;
+        synchronized (lock) {
+            opened = registration;
+            if (opened == null || opened.closed) {
+                return;
+            }
+        }
+        opened.listener.onMessage(reply);
     }
 
     @NotNull

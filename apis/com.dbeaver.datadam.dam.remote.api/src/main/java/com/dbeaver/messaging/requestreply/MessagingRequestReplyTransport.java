@@ -18,6 +18,7 @@ package com.dbeaver.messaging.requestreply;
 
 import org.jkiss.code.NotNull;
 
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CompletionStage;
 
@@ -28,6 +29,11 @@ public interface MessagingRequestReplyTransport<P> {
 
     @NotNull
     CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<P> message);
+
+    @NotNull
+    default CompletionStage<Void> sendRequest(@NotNull MessagingRequestReplyMessage<P> request, @NotNull Duration timeout) {
+        return send(request);
+    }
 
     default void executeRequest(@NotNull Runnable request) {
         request.run();

@@ -122,11 +122,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                 }
                 pending.put(requestId, call);
             }
-            if (call.remaining() <= 0) {
-                fail(requestId, call, new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT, null, requestId));
-            } else {
-                sendRequest(requestId, payload, call);
-            }
+            sendRequest(requestId, payload, call);
             try {
                 return call.result.get(Math.max(0, call.remaining()), TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
@@ -175,12 +171,18 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                 return;
             }
         }
+        long remaining = call.remaining();
+        if (remaining <= 0) {
+            fail(requestId, call, new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT, null, requestId));
+            return;
+        }
         try {
-            transport.send(MessagingRequestReplyMessage.request(requestId, endpointId, payload)).whenComplete((ignored, error) -> {
-                if (error != null) {
-                    fail(requestId, call, sendFailure(requestId, error));
-                }
-            });
+            transport.sendRequest(MessagingRequestReplyMessage.request(requestId, endpointId, payload), Duration.ofNanos(remaining))
+                .whenComplete((ignored, error) -> {
+                    if (error != null) {
+                        fail(requestId, call, sendFailure(requestId, error));
+                    }
+                });
         } catch (RuntimeException e) {
             fail(requestId, call, sendFailure(requestId, e));
         }
