@@ -191,6 +191,28 @@ The mailbox holds 128 callbacks without an executor. Excess frames are dropped; 
 batch. Listener failure closes the receiving routes.
 The neutral endpoint owns no executor. Blocking handlers must stay off a serialized receiver needed for their replies.
 
+## Stream frames
+
+`DDRemoteDamStreamProtocol` defines a wire format for a connection that has agreed to stream. The codec alone does
+not enable streaming on a channel. Each JSON control omits `topic` and includes `transferId` (a UUID) in `payload`.
+
+| Type | Other payload fields |
+| --- | --- |
+| `stream.start` | Optional `totalBytes`; omit it if the source length is unknown. |
+| `stream.credit` | `limitOffset` and/or `receivedOffset`; at least one must be present. |
+| `stream.end` | `bytesSent`, including zero for an empty stream. |
+| `stream.error`, `stream.cancel` | None. |
+
+The credit fields are exclusive byte positions measured from the start of the transfer. `limitOffset` permits bytes
+before that position to be sent. `receivedOffset` acknowledges bytes before that position at the immediate receiver,
+not at a destination beyond it. Both start at zero; omission means no update, not a reset. An acknowledgement alone
+does not grant more credit.
+
+Each chunk is one binary WebSocket message: a 16-byte UUID (most significant bits first), an 8-byte nonnegative
+offset, then 1 to 32 KiB of raw data. The UUID and offset use big-endian byte order. The WebSocket message boundary
+delimits the data; there is no Base64 or chunk count. Transfer state, routing, and credit enforcement sit above the
+codec.
+
 ## Typed RPC
 
 Service contracts are grouped by their implementation side: `service.desktop` for Desktop and `service.web` for
