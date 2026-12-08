@@ -279,14 +279,6 @@ class DDMcpDatabaseAuthenticationContractTest {
     }
 
     @Test
-    @SuppressWarnings("deprecation")
-    void legacyResumeFlagDoesNotRequireAnAuthenticationError() {
-        var result = new DDMcpFunctionResult(Map.of("authenticatedResume", true), false);
-        Assertions.assertTrue(DDMcpDatabaseAuthentication.supportsAuthenticatedResume(result));
-        Assertions.assertNull(DDMcpDatabaseAuthentication.readChallenge(result));
-    }
-
-    @Test
     void recognizesJsonChallengeBeforeAndAfterRoundTrip() {
         UUID id = UUID.randomUUID();
         var value = new JsonObject();

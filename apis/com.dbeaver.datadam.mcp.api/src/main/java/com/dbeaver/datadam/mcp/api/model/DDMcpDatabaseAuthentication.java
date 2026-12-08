@@ -189,32 +189,9 @@ public final class DDMcpDatabaseAuthentication {
         return requestId == null ? null : new Challenge(requestId, readResumeFlag(value));
     }
 
-    /**
-     * Returns the ID of a database authentication challenge.
-     *
-     * @deprecated Use {@link #readChallenge(DDMcpFunctionResult)}.
-     */
-    @Deprecated
-    @Nullable
-    public static UUID requestId(@Nullable DDMcpFunctionResult result) {
-        var challenge = readChallenge(result);
-        return challenge == null ? null : challenge.databaseAuthenticationRequestId();
-    }
-
-    /**
-     * Returns whether a database authentication challenge supports resuming the function.
-     *
-     * @deprecated Use {@link #readChallenge(DDMcpFunctionResult)}.
-     */
-    @Deprecated
-    public static boolean supportsAuthenticatedResume(@NotNull DDMcpFunctionResult result) {
-        return Boolean.TRUE.equals(readResumeFlag(result.value()));
-    }
-
     @Nullable
     private static Boolean readResumeFlag(@Nullable Object value) {
         return switch (value) {
-            case Challenge challenge -> challenge.authenticatedResume();
             case Map<?, ?> fields -> fields.get(AUTHENTICATED_RESUME_FIELD) instanceof Boolean flag ? flag : null;
             case JsonObject fields -> fields.get(AUTHENTICATED_RESUME_FIELD) instanceof JsonPrimitive flag && flag.isBoolean()
                 ? flag.getAsBoolean() : null;
