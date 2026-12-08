@@ -40,6 +40,9 @@ public final class DDMcpDatabaseAuthentication {
     public static final String CLIENT_BINDING_FIELD = "clientBinding";
     public static final String REQUIRED_SESSION_FIELD = "requiredDatabaseSession";
 
+    private static final String CHALLENGE_ID_FIELD = "databaseAuthenticationRequestId";
+    private static final String AUTHENTICATED_RESUME_FIELD = "authenticatedResume";
+
     private DDMcpDatabaseAuthentication() {
     }
 
@@ -132,8 +135,8 @@ public final class DDMcpDatabaseAuthentication {
 
     public record Challenge(
         @JsonAdapter(RequestIdDeserializer.class)
-        @SerializedName("databaseAuthenticationRequestId") @NotNull UUID databaseAuthenticationRequestId,
-        @SerializedName("authenticatedResume") @Nullable Boolean authenticatedResume
+        @SerializedName(CHALLENGE_ID_FIELD) @NotNull UUID databaseAuthenticationRequestId,
+        @SerializedName(AUTHENTICATED_RESUME_FIELD) @Nullable Boolean authenticatedResume
     ) {
         public Challenge(@NotNull UUID databaseAuthenticationRequestId) {
             this(databaseAuthenticationRequestId, null);
@@ -165,34 +168,57 @@ public final class DDMcpDatabaseAuthentication {
     }
 
     @Nullable
-    public static UUID requestId(@Nullable DDMcpFunctionResult result) {
+    public static Challenge readChallenge(@Nullable DDMcpFunctionResult result) {
         if (result == null || !result.error()) {
             return null;
         }
-        if (result.value() instanceof Challenge challenge) {
-            return challenge.databaseAuthenticationRequestId();
+        Object value = result.value();
+        if (value instanceof Challenge challenge) {
+            return challenge;
         }
-        if (result.value() instanceof Map<?, ?> fields) {
-            Object value = fields.get("databaseAuthenticationRequestId");
-            if (value instanceof UUID id) {
-                return id;
-            }
-            return value instanceof String id ? parseRequestId(id) : null;
-        }
-        if (result.value() instanceof JsonObject fields
-            && fields.get("databaseAuthenticationRequestId") instanceof JsonPrimitive id && id.isString()) {
-            return parseRequestId(id.getAsString());
-        }
-        return null;
+        UUID requestId = switch (value) {
+            case Map<?, ?> fields -> switch (fields.get(CHALLENGE_ID_FIELD)) {
+                case UUID id -> id;
+                case String id -> parseRequestId(id);
+                case null, default -> null;
+            };
+            case JsonObject fields -> fields.get(CHALLENGE_ID_FIELD) instanceof JsonPrimitive id && id.isString()
+                ? parseRequestId(id.getAsString()) : null;
+            case null, default -> null;
+        };
+        return requestId == null ? null : new Challenge(requestId, readResumeFlag(value));
     }
 
+    /**
+     * Returns the ID of a database authentication challenge.
+     *
+     * @deprecated Use {@link #readChallenge(DDMcpFunctionResult)}.
+     */
+    @Deprecated
+    @Nullable
+    public static UUID requestId(@Nullable DDMcpFunctionResult result) {
+        var challenge = readChallenge(result);
+        return challenge == null ? null : challenge.databaseAuthenticationRequestId();
+    }
+
+    /**
+     * Returns whether a database authentication challenge supports resuming the function.
+     *
+     * @deprecated Use {@link #readChallenge(DDMcpFunctionResult)}.
+     */
+    @Deprecated
     public static boolean supportsAuthenticatedResume(@NotNull DDMcpFunctionResult result) {
-        return switch (result.value()) {
-            case Challenge challenge -> Boolean.TRUE.equals(challenge.authenticatedResume());
-            case Map<?, ?> fields -> Boolean.TRUE.equals(fields.get("authenticatedResume"));
-            case JsonObject fields -> fields.get("authenticatedResume") instanceof JsonPrimitive flag && flag.isBoolean()
-                && flag.getAsBoolean();
-            case null, default -> false;
+        return Boolean.TRUE.equals(readResumeFlag(result.value()));
+    }
+
+    @Nullable
+    private static Boolean readResumeFlag(@Nullable Object value) {
+        return switch (value) {
+            case Challenge challenge -> challenge.authenticatedResume();
+            case Map<?, ?> fields -> fields.get(AUTHENTICATED_RESUME_FIELD) instanceof Boolean flag ? flag : null;
+            case JsonObject fields -> fields.get(AUTHENTICATED_RESUME_FIELD) instanceof JsonPrimitive flag && flag.isBoolean()
+                ? flag.getAsBoolean() : null;
+            case null, default -> null;
         };
     }
 
