@@ -38,6 +38,7 @@ import org.jkiss.code.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public final class DDRemoteDamProtocol {
@@ -52,6 +53,8 @@ public final class DDRemoteDamProtocol {
     public static final int RESUME_REJECTED = 4410;
     public static final int RESUME_EXPIRED = 4411;
     public static final int DAM_REGISTRATION_REJECTED = 4412;
+    private static final Set<String> CONTROL_TYPES = Set.of(
+        TYPE_HANDSHAKE_REQUEST, TYPE_HANDSHAKE_RESPONSE, TYPE_AUTHENTICATION_REQUEST, TYPE_RECONNECT_REQUEST);
 
     private static final String FIELD_TOPIC = "topic";
     private static final String FIELD_TYPE = "type";
@@ -73,7 +76,11 @@ public final class DDRemoteDamProtocol {
     @NotNull
     public static String encode(@NotNull DDRemoteDamMessage message) {
         JsonObject envelope = envelope(message.type(), GSON.toJsonTree(message.payload()).getAsJsonObject());
-        envelope.addProperty(FIELD_TOPIC, message.topic());
+        if (message.topic() != null) {
+            envelope.addProperty(FIELD_TOPIC, message.topic());
+        } else {
+            requireDirectMessageType(message.type());
+        }
         return envelope.toString();
     }
 
@@ -99,11 +106,22 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     private static DDRemoteDamMessage decodeMessage(@NotNull JsonObject envelope) {
+        String type = readString(envelope, FIELD_TYPE);
+        String topic = envelope.has(FIELD_TOPIC) ? readString(envelope, FIELD_TOPIC) : null;
+        if (topic == null) {
+            requireDirectMessageType(type);
+        }
         return new DDRemoteDamMessage(
-            readString(envelope, FIELD_TOPIC),
-            readString(envelope, FIELD_TYPE),
+            topic,
+            type,
             GSON.fromJson(readPayload(envelope), PAYLOAD_TYPE)
         );
+    }
+
+    private static void requireDirectMessageType(@NotNull String type) {
+        if (CONTROL_TYPES.contains(type)) {
+            throw new IllegalArgumentException("Expected an application message");
+        }
     }
 
     /** Renews the authenticated identity without replacing the desktop connection. */

@@ -146,6 +146,16 @@ class DDRemoteDamProtocolTest {
     }
 
     @Test
+    void roundTripsDirectApplicationMessagesWithoutATopic() {
+        var message = new DDRemoteDamMessage(null, "test.direct", Map.of("value", "result"));
+        String encoded = DDRemoteDamProtocol.encode(message);
+
+        assertFalse(JsonParser.parseString(encoded).getAsJsonObject().has("topic"));
+        assertEquals(message, DDRemoteDamProtocol.decode(encoded));
+        assertEquals(message, DDRemoteDamProtocol.decodeSessionRequest(encoded));
+    }
+
+    @Test
     void roundTripsHandshakeRequestWithoutAccountCredentialsOrProtocolVersion() {
         DDRemoteDamHandshakeRequest hello = new DDRemoteDamHandshakeRequest(
             "DI_remoteDam", "run-1", "workspace-1", "client-dam_1", "DBeaver", "26.2.4");
@@ -385,7 +395,7 @@ class DDRemoteDamProtocolTest {
             "", "null", "[]", "true", "42", "{", "{}",
             "{\"topic\":\"projects\",\"type\":\"updated\"}",
             "{\"topic\":\"projects\",\"payload\":{}}",
-            "{\"type\":\"updated\",\"payload\":{}}"
+            "{\"type\":\"updated\"}"
         )) {
             assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decode(message), message);
             assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeSessionRequest(message), message);
