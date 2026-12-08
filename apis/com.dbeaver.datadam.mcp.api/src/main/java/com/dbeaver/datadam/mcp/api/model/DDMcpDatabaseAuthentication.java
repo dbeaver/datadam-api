@@ -176,7 +176,13 @@ public final class DDMcpDatabaseAuthentication {
         if (value instanceof Challenge challenge) {
             return challenge;
         }
-        UUID requestId = switch (value) {
+        UUID requestId = readRequestId(value);
+        return requestId == null ? null : new Challenge(requestId, readResumeFlag(value));
+    }
+
+    @Nullable
+    private static UUID readRequestId(@Nullable Object value) {
+        return switch (value) {
             case Map<?, ?> fields -> switch (fields.get(CHALLENGE_ID_FIELD)) {
                 case UUID id -> id;
                 case String id -> parseRequestId(id);
@@ -186,7 +192,6 @@ public final class DDMcpDatabaseAuthentication {
                 ? parseRequestId(id.getAsString()) : null;
             case null, default -> null;
         };
-        return requestId == null ? null : new Challenge(requestId, readResumeFlag(value));
     }
 
     @Nullable
