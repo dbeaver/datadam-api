@@ -576,8 +576,8 @@ class DDRemoteDamRequestReplyTransportTest {
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
         final MessagingSubscription subscription = adapter.subscribe(new Received());
         Assertions.assertThrows(IllegalStateException.class, () -> adapter.subscribe(new Received()));
-        Assertions.assertThrows(CompletionException.class,
-            () -> adapter.send(request(UUID.randomUUID())).toCompletableFuture().join());
+        adapter.send(request()).toCompletableFuture().get(2, TimeUnit.SECONDS);
+        Assertions.assertEquals(1, channel.sent.size());
         adapter.close();
         subscription.close();
         assertFailure(MessagingRequestReplyException.Reason.CLOSED, adapter.send(request()));

@@ -1023,7 +1023,7 @@ class DDRemoteDamRpcTransportTest {
     void preservesAsynchronousAndSynchronousSendFailuresWithoutRetriesOrWrapping() throws Exception {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
-        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(UUID.randomUUID(), null);
+        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(null);
         CompletableFuture<Void> pending = new CompletableFuture<>();
         delegate.sendResult = pending;
         CompletionStage<Void> pendingResult = adapter.send(request);
@@ -1065,7 +1065,7 @@ class DDRemoteDamRpcTransportTest {
                 return Map.<String, Object>of("value", "snapshot").entrySet();
             }
         };
-        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(UUID.randomUUID(), value);
+        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(value);
         MessagingRequestReplyMessage<MessagingRpcMessage<Object>> response = request.response(MessagingRpcMessage.response(value));
         List<CompletableFuture<Void>> pending = new ArrayList<>();
         List<CompletableFuture<Void>> results = new ArrayList<>();
