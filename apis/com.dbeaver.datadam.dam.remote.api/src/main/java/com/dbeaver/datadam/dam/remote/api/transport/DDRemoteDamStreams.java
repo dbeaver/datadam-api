@@ -27,9 +27,14 @@ import org.jkiss.code.Nullable;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.function.Consumer;
 
 public final class DDRemoteDamStreams implements AutoCloseable {
     private final Map<UUID, Incoming> incoming = new HashMap<>();
@@ -72,64 +77,127 @@ public final class DDRemoteDamStreams implements AutoCloseable {
     }
 
     @Nullable
-    public synchronized Credit receive(@NotNull Chunk chunk) {
-        Incoming stream = incoming(chunk.transferId());
-        return stream == null ? null : stream.receiver.receive(chunk);
+    public Credit receive(@NotNull Chunk chunk) {
+        Credit acknowledgement;
+        CompletableFuture<Void> waiter;
+        synchronized (this) {
+            Incoming stream = incoming(chunk.transferId());
+            if (stream == null) {
+                return null;
+            }
+            acknowledgement = stream.receiver.receive(chunk);
+            waiter = stream.readiness.take();
+        }
+        if (waiter != null) {
+            waiter.complete(null);
+        }
+        return acknowledgement;
     }
 
-    public synchronized void receive(@NotNull End end) {
-        Incoming stream = incoming(end.transferId());
-        if (stream != null) {
+    public void receive(@NotNull End end) {
+        CompletableFuture<Void> waiter;
+        synchronized (this) {
+            Incoming stream = incoming(end.transferId());
+            if (stream == null) {
+                return;
+            }
             stream.receiver.end(end);
             if (stream.receiver.finished()) {
                 release(stream);
             }
+            waiter = stream.readiness.take();
+        }
+        if (waiter != null) {
+            waiter.complete(null);
         }
     }
 
-    public synchronized void receive(@NotNull Credit credit) {
-        Outgoing stream = outgoing.get(credit.transferId());
-        if (stream != null) {
+    public void receive(@NotNull Credit credit) {
+        CompletableFuture<Integer> waiter;
+        int writable;
+        synchronized (this) {
+            Outgoing stream = outgoing.get(credit.transferId());
+            if (stream == null) {
+                if (incoming.containsKey(credit.transferId())) {
+                    throw new IllegalArgumentException("Credit belongs to an incoming transfer");
+                }
+                return;
+            }
             stream.sender.receive(credit);
-        } else if (incoming.containsKey(credit.transferId())) {
-            throw new IllegalArgumentException("Credit belongs to an incoming transfer");
+            writable = stream.sender.writableBytes();
+            waiter = writable == 0 ? null : stream.readiness.take();
+        }
+        if (waiter != null) {
+            waiter.complete(writable);
         }
     }
 
-    public synchronized void receive(@NotNull Error error) {
-        Incoming stream = incoming.get(error.transferId());
-        if (stream != null) {
-            stream.receiver.fail(error);
-            release(stream);
-        } else {
-            Outgoing outbound = outgoing.remove(error.transferId());
-            if (outbound != null) {
-                outbound.sender.fail(error);
-            }
-        }
+    public void receive(@NotNull Error error) {
+        abort(error.transferId(), receiver -> receiver.fail(error), sender -> sender.fail(error), "Remote stream failed");
     }
 
-    public synchronized void receive(@NotNull Cancel cancel) {
-        Incoming stream = incoming.get(cancel.transferId());
-        if (stream != null) {
-            stream.receiver.cancel(cancel);
-            release(stream);
-        } else {
-            Outgoing outbound = outgoing.remove(cancel.transferId());
-            if (outbound != null) {
-                outbound.sender.cancel(cancel);
+    public void receive(@NotNull Cancel cancel) {
+        abort(cancel.transferId(), receiver -> receiver.cancel(cancel), sender -> sender.cancel(cancel), "Remote stream was cancelled");
+    }
+
+    private void abort(
+        @NotNull UUID transferId,
+        @NotNull Consumer<DDRemoteDamStreamReceiver> stopReceiving,
+        @NotNull Consumer<DDRemoteDamStreamSender> stopSending,
+        @NotNull String reason
+    ) {
+        CompletableFuture<?> waiter;
+        synchronized (this) {
+            Incoming stream = incoming.get(transferId);
+            if (stream != null) {
+                stopReceiving.accept(stream.receiver);
+                release(stream);
+                waiter = stream.readiness.take();
+            } else {
+                Outgoing outbound = outgoing.remove(transferId);
+                if (outbound == null) {
+                    return;
+                }
+                stopSending.accept(outbound.sender);
+                waiter = outbound.readiness.take();
             }
         }
+        failWaiter(waiter, reason);
     }
 
     @Override
-    public synchronized void close() {
-        closed = true;
-        incoming.values().forEach(stream -> stream.receiver.close());
-        outgoing.values().forEach(stream -> stream.sender.close());
-        incoming.clear();
-        outgoing.clear();
-        reservedBytes = 0;
+    public void close() {
+        var waiters = new ArrayList<CompletableFuture<?>>();
+        synchronized (this) {
+            closed = true;
+            for (Incoming stream : incoming.values()) {
+                stream.receiver.close();
+                collectWaiter(waiters, stream.readiness);
+            }
+            for (Outgoing stream : outgoing.values()) {
+                stream.sender.close();
+                collectWaiter(waiters, stream.readiness);
+            }
+            incoming.clear();
+            outgoing.clear();
+            reservedBytes = 0;
+        }
+        for (var waiter : waiters) {
+            failWaiter(waiter, "Stream connection is closed");
+        }
+    }
+
+    private static void collectWaiter(@NotNull List<CompletableFuture<?>> waiters, @NotNull Readiness<?> readiness) {
+        var waiter = readiness.take();
+        if (waiter != null) {
+            waiters.add(waiter);
+        }
+    }
+
+    private static void failWaiter(@Nullable CompletableFuture<?> waiter, @NotNull String reason) {
+        if (waiter != null) {
+            waiter.completeExceptionally(new IOException(reason));
+        }
     }
 
     private void requireSlot(@NotNull UUID transferId) {
@@ -162,9 +230,37 @@ public final class DDRemoteDamStreams implements AutoCloseable {
     public record Read(int bytesRead, @Nullable Credit credit) {
     }
 
+    private static final class Readiness<T> {
+        @Nullable
+        private Waiter<T> waiter;
+
+        @NotNull
+        CompletionStage<T> await() {
+            if (waiter == null) {
+                var future = new CompletableFuture<T>();
+                waiter = new Waiter<>(future, future.minimalCompletionStage());
+            }
+            return waiter.stage();
+        }
+
+        @Nullable
+        CompletableFuture<T> take() {
+            if (waiter == null) {
+                return null;
+            }
+            var future = waiter.future();
+            waiter = null;
+            return future;
+        }
+
+        private record Waiter<T>(@NotNull CompletableFuture<T> future, @NotNull CompletionStage<T> stage) {
+        }
+    }
+
     public final class Incoming implements AutoCloseable {
         private final DDRemoteDamStreamReceiver receiver;
         private final Credit initialCredit;
+        private final Readiness<Void> readiness = new Readiness<>();
 
         private Incoming(@NotNull Start start, int window) {
             receiver = new DDRemoteDamStreamReceiver(start, window);
@@ -174,6 +270,17 @@ public final class DDRemoteDamStreams implements AutoCloseable {
         @NotNull
         public Credit initialCredit() {
             return initialCredit;
+        }
+
+        @NotNull
+        public CompletionStage<Void> whenReadable() {
+            synchronized (DDRemoteDamStreams.this) {
+                try {
+                    return receiver.isReadable() ? CompletableFuture.completedStage(null) : readiness.await();
+                } catch (IOException e) {
+                    return CompletableFuture.failedStage(e);
+                }
+            }
         }
 
         @NotNull
@@ -189,16 +296,20 @@ public final class DDRemoteDamStreams implements AutoCloseable {
 
         @Override
         public void close() {
+            CompletableFuture<Void> waiter;
             synchronized (DDRemoteDamStreams.this) {
                 receiver.close();
                 release(this);
+                waiter = readiness.take();
             }
+            failWaiter(waiter, "Stream was closed");
         }
     }
 
     public final class Outgoing implements AutoCloseable {
         private final UUID transferId;
         private final DDRemoteDamStreamSender sender;
+        private final Readiness<Integer> readiness = new Readiness<>();
 
         private Outgoing(@NotNull Start start) {
             transferId = start.transferId();
@@ -210,6 +321,18 @@ public final class DDRemoteDamStreams implements AutoCloseable {
         }
 
         @NotNull
+        public CompletionStage<Integer> whenWritable() {
+            synchronized (DDRemoteDamStreams.this) {
+                try {
+                    Integer writable = sender.readyBytes();
+                    return writable == null ? readiness.await() : CompletableFuture.completedStage(writable);
+                } catch (IOException e) {
+                    return CompletableFuture.failedStage(e);
+                }
+            }
+        }
+
+        @NotNull
         public Chunk chunk(@NotNull ByteBuffer data) {
             synchronized (DDRemoteDamStreams.this) {
                 return sender.chunk(data);
@@ -218,19 +341,26 @@ public final class DDRemoteDamStreams implements AutoCloseable {
 
         @NotNull
         public End end() {
+            End end;
+            CompletableFuture<Integer> waiter;
             synchronized (DDRemoteDamStreams.this) {
-                End end = sender.end();
+                end = sender.end();
                 outgoing.remove(transferId, this);
-                return end;
+                waiter = readiness.take();
             }
+            failWaiter(waiter, "Stream has ended");
+            return end;
         }
 
         @Override
         public void close() {
+            CompletableFuture<Integer> waiter;
             synchronized (DDRemoteDamStreams.this) {
                 sender.close();
                 outgoing.remove(transferId, this);
+                waiter = readiness.take();
             }
+            failWaiter(waiter, "Stream was closed");
         }
     }
 }

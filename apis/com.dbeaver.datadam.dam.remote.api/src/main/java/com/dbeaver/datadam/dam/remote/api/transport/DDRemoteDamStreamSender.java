@@ -23,7 +23,9 @@ import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.En
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Error;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Start;
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.UUID;
 
@@ -64,6 +66,15 @@ final class DDRemoteDamStreamSender implements AutoCloseable {
         }
         long remaining = Math.min(limitOffset, maxOffset) - sentOffset;
         return (int) Math.min(DDRemoteDamStreamProtocol.MAX_CHUNK_BYTES, remaining);
+    }
+
+    @Nullable
+    synchronized Integer readyBytes() throws IOException {
+        if (closed) {
+            throw new IOException("Stream is no longer sending data");
+        }
+        int available = writableBytes();
+        return available != 0 || sentOffset == maxOffset ? available : null;
     }
 
     @NotNull

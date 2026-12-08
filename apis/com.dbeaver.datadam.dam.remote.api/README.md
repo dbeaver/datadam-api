@@ -229,6 +229,13 @@ The caller uses one producer and sends its chunks in order. Credit and acknowled
 and never move backwards. `Outgoing.end()` marks the end of the source; it neither waits for an acknowledgement
 nor confirms that the destination consumed the data. The stream state does not send messages or run an executor.
 
+To wait without polling, use `Incoming.whenReadable()` or `Outgoing.whenWritable()`. Readability means data or
+a valid end is available to read. Writability returns a snapshot of the byte allowance, or zero once no more
+bytes can be sent and only `end()` remains. An acknowledgement alone does not make a stream writable.
+Failure, cancellation, and disconnect fail pending readiness instead of reporting a normal end. One consumer
+or producer uses each handle; readiness does not reserve bytes. Continuations can run on the notifying thread
+outside the connection state lock. Schedule blocking work on the caller's I/O executor.
+
 ## Typed RPC
 
 Service contracts are grouped by their implementation side: `service.desktop` for Desktop and `service.web` for

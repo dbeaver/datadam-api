@@ -83,9 +83,7 @@ final class DDRemoteDamStreamReceiver implements AutoCloseable {
 
     @NotNull
     synchronized Read read(@NotNull ByteBuffer target) throws IOException {
-        if (failure != null) {
-            throw new IOException(failure);
-        }
+        checkFailure();
         if (!target.hasRemaining()) {
             return NO_DATA;
         }
@@ -103,6 +101,11 @@ final class DDRemoteDamStreamReceiver implements AutoCloseable {
             release();
         }
         return new Read(count, ended ? null : grant());
+    }
+
+    synchronized boolean isReadable() throws IOException {
+        checkFailure();
+        return buffered != 0 || ended;
     }
 
     synchronized void end(@NotNull End end) {
@@ -163,6 +166,12 @@ final class DDRemoteDamStreamReceiver implements AutoCloseable {
         }
         if (ended || failure != null) {
             throw new IllegalStateException("Stream is no longer receiving data");
+        }
+    }
+
+    private void checkFailure() throws IOException {
+        if (failure != null) {
+            throw new IOException(failure);
         }
     }
 
