@@ -14,6 +14,10 @@ in their payload. The server confirms it in `ready`. A missing or incompatible v
 with code `1002` (`PROTOCOL_ERROR`) before registration or resume. Desktop does not accept `ready` without the
 expected version. Application messages do not repeat the protocol version.
 
+`hello` and `resume` can offer streaming with `"streaming": true` in the payload. A server with stream handling
+enabled confirms the offer with `"streaming": true` in `ready`. An absent or false flag leaves the connection in
+ordinary JSON mode. Each new WebSocket, including a resume, negotiates the offer independently.
+
 `DDRemoteDamHandshakeRequest` holds `hello` metadata: `appDeploymentId`, `appInstanceId`, `workspaceId`,
 `clientDamId`, `product`, and the product `version`, in that constructor order. All six fields are mandatory.
 An optional seventh field, `suggestedName`, proposes an initial display name. The six-argument constructor and

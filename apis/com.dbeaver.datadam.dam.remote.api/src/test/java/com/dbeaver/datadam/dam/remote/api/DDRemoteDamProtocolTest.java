@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class DDRemoteDamProtocolTest {
     private static final UUID ACCOUNT_ID = UUID.fromString("961f685b-84a7-488e-b649-25604ab160c0");
     private static final String PROTOCOL_VERSION_FIELD = "protocolVersion";
+    private static final String STREAMING_FIELD = "streaming";
 
     @Test
     void remoteContractsShareServiceAndExceptionBaseTypes() {
@@ -176,6 +177,49 @@ class DDRemoteDamProtocolTest {
         assertEquals("client-dam_1", envelope.getAsJsonObject("payload").get("clientDamId").getAsString());
         assertFalse(encoded.contains("accountId"));
         assertFalse(encoded.contains("accessToken"));
+    }
+
+    @Test
+    void carriesAStreamingOfferAndConfirmationWithoutChangingTheDefaultFrames() {
+        var metadata = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "26.2.4");
+        var secret = new DDRemoteDamSecret("A".repeat(43));
+        String session = "session-1";
+        for (boolean streaming : List.of(false, true)) {
+            var hello = new DDRemoteDamRegistrationRequest.Hello(metadata, secret, streaming);
+            var resume = new DDRemoteDamRegistrationRequest.Resume(session, secret, streaming);
+            var ready = new DDRemoteDamHandshakeResponse(session, DDRemoteDamSettings.EMPTY, true, ACCOUNT_ID, streaming);
+            String encodedHello = DDRemoteDamProtocol.encodeHandshakeRequest(metadata, secret, streaming);
+            String encodedResume = DDRemoteDamProtocol.encodeReconnectRequest(resume);
+            String encodedReady = DDRemoteDamProtocol.encodeHandshakeResponse(ready);
+
+            for (String message : List.of(encodedHello, encodedResume, encodedReady)) {
+                var payload = JsonParser.parseString(message).getAsJsonObject().getAsJsonObject("payload");
+                assertEquals(streaming, payload.has(STREAMING_FIELD));
+            }
+            assertEquals(hello, DDRemoteDamProtocol.decodeRegistrationRequest(encodedHello));
+            assertEquals(metadata, DDRemoteDamProtocol.decodeHandshakeRequest(encodedHello));
+            assertEquals(resume, DDRemoteDamProtocol.decodeRegistrationRequest(encodedResume));
+            assertEquals(ready, DDRemoteDamProtocol.decodeHandshakeResponse(encodedReady));
+        }
+    }
+
+    @Test
+    void rejectsNonBooleanStreamingFlags() {
+        var metadata = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "26.2.4");
+        var secret = new DDRemoteDamSecret("A".repeat(43));
+        var hello = JsonParser.parseString(DDRemoteDamProtocol.encodeHandshakeRequest(metadata, secret)).getAsJsonObject();
+        var resume = JsonParser.parseString(DDRemoteDamProtocol.encodeReconnectRequest(
+            new DDRemoteDamRegistrationRequest.Resume("session", secret))).getAsJsonObject();
+        var ready = readyFrame();
+
+        for (String value : List.of("null", "\"true\"", "1", "[]")) {
+            for (JsonObject frame : List.of(hello, resume, ready)) {
+                frame.getAsJsonObject("payload").add(STREAMING_FIELD, JsonParser.parseString(value));
+            }
+            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(hello.toString()));
+            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeRegistrationRequest(resume.toString()));
+            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(ready.toString()));
+        }
     }
 
     @Test
