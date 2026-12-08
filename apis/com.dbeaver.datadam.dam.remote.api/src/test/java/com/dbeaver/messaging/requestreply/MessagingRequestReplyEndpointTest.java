@@ -112,7 +112,9 @@ class MessagingRequestReplyEndpointTest {
 
             acknowledgement.completeExceptionally(cause);
 
-            assertSame(cause, failure(MessagingRequestReplyException.Reason.SEND_FAILED, pending).getCause());
+            MessagingRequestReplyException failed = failure(MessagingRequestReplyException.Reason.SEND_FAILED, pending);
+            assertSame(cause, failed.getCause());
+            assertEquals(request.requestId(), failed.requestId());
             transport.deliver(request.response("too late"));
             transport.deliver(request.failure(MessagingRequestReplyMessage.Error.HANDLER_FAILED));
             assertTrue(transport.sent.isEmpty());
@@ -167,7 +169,11 @@ class MessagingRequestReplyEndpointTest {
 
                     acknowledgement.completeExceptionally(error);
 
-                    assertSame(expected, failure(expected.reason(), pending));
+                    MessagingRequestReplyException failed = failure(expected.reason(), pending);
+                    assertSame(expected, failed.getCause());
+                    assertEquals(expected.remoteError(), failed.remoteError());
+                    assertEquals(request.requestId(), failed.requestId());
+                    assertNull(expected.requestId());
                     transport.disconnect();
                     transport.deliver(request.response("too late"));
                     transport.sender = message -> {
@@ -196,9 +202,16 @@ class MessagingRequestReplyEndpointTest {
                     throw error;
                 };
                 try (var endpoint = MessagingRequestReplyEndpoint.open(transport, options(1, 1))) {
-                    assertSame(expected, failure(expected.reason(), () -> endpoint.request("first")));
-                    assertSame(expected, failure(expected.reason(), () -> endpoint.request("second")));
-                    assertEquals(2, transport.sent.size());
+                    MessagingRequestReplyException first = failure(expected.reason(), () -> endpoint.request("first"));
+                    MessagingRequestReplyException second = failure(expected.reason(), () -> endpoint.request("second"));
+                    assertSame(expected, first.getCause());
+                    assertSame(expected, second.getCause());
+                    assertEquals(expected.remoteError(), first.remoteError());
+                    assertEquals(expected.remoteError(), second.remoteError());
+                    assertEquals(transport.next().requestId(), first.requestId());
+                    assertEquals(transport.next().requestId(), second.requestId());
+                    assertNotEquals(first.requestId(), second.requestId());
+                    assertTrue(transport.sent.isEmpty());
                 }
             }
         }
@@ -290,7 +303,9 @@ class MessagingRequestReplyEndpointTest {
                 () -> client.request("missing"));
             assertEquals(MessagingRequestReplyMessage.Error.NO_HANDLER, missing.remoteError());
             assertNull(missing.getCause());
-            assertEquals(clientTransport.next().failure(MessagingRequestReplyMessage.Error.NO_HANDLER), serverTransport.next());
+            var request = clientTransport.next();
+            assertEquals(request.requestId(), missing.requestId());
+            assertEquals(request.failure(MessagingRequestReplyMessage.Error.NO_HANDLER), serverTransport.next());
 
             try (var registration = server.handle(payload -> {
                 throw new IllegalStateException("private handler details: " + payload);
@@ -439,8 +454,10 @@ class MessagingRequestReplyEndpointTest {
         var transport = new MemoryTransport();
         var options = new MessagingRequestReplyOptions(Duration.ofMillis(100), 1, 1);
         try (var endpoint = MessagingRequestReplyEndpoint.open(transport, options)) {
-            failure(MessagingRequestReplyException.Reason.TIMEOUT, () -> endpoint.request("timed out"));
+            MessagingRequestReplyException timedOut = failure(MessagingRequestReplyException.Reason.TIMEOUT,
+                () -> endpoint.request("timed out"));
             MessagingRequestReplyMessage<String> expired = transport.next();
+            assertEquals(expired.requestId(), timedOut.requestId());
             assertTrue(transport.sent.isEmpty());
 
             Future<String> next = async(() -> endpoint.request("next", WAIT));
@@ -773,8 +790,8 @@ class MessagingRequestReplyEndpointTest {
 
             transport.disconnect();
 
-            failure(MessagingRequestReplyException.Reason.DISCONNECTED, first);
-            failure(MessagingRequestReplyException.Reason.DISCONNECTED, second);
+            assertEquals(firstRequest.requestId(), failure(MessagingRequestReplyException.Reason.DISCONNECTED, first).requestId());
+            assertEquals(secondRequest.requestId(), failure(MessagingRequestReplyException.Reason.DISCONNECTED, second).requestId());
             assertTrue(transport.sent.isEmpty());
             final Future<String> fresh = async(() -> endpoint.request("fresh"));
             MessagingRequestReplyMessage<String> freshRequest = transport.next();

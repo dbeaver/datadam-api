@@ -22,7 +22,7 @@ import java.time.Duration;
 import java.util.Objects;
 
 public record MessagingRequestReplyOptions(@NotNull Duration timeout, int maxPendingRequests, int maxConcurrentHandlers) {
-    public static final MessagingRequestReplyOptions DEFAULT = new MessagingRequestReplyOptions(Duration.ofSeconds(30), 256, 64);
+    public static final MessagingRequestReplyOptions DEFAULT = new MessagingRequestReplyOptions(Duration.ofSeconds(30), 512, 64);
 
     public MessagingRequestReplyOptions {
         requireTimeout(timeout);
