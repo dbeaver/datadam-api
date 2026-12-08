@@ -221,6 +221,20 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         }
     }
 
+    public static boolean isRequest(@NotNull DDRemoteDamMessage message) {
+        var request = decode(message);
+        return request != null && request.type() == MessagingRequestReplyMessage.Type.REQUEST;
+    }
+
+    public static boolean matchesReply(@NotNull DDRemoteDamMessage request, @NotNull DDRemoteDamMessage reply) {
+        var original = decode(request);
+        var response = decode(reply);
+        return original != null && original.type() == MessagingRequestReplyMessage.Type.REQUEST
+            && response != null && response.type() != MessagingRequestReplyMessage.Type.REQUEST
+            && original.requestId().equals(response.requestId()) && original.replyTo().equals(response.replyTo())
+            && reply.topic().equals(replyPrefix(request.topic()) + original.replyTo());
+    }
+
     @Nullable
     private static MessagingRequestReplyMessage<Map<String, Object>> decode(@NotNull DDRemoteDamMessage message) {
         if (!MESSAGE_TYPE.equals(message.type())) {
