@@ -126,8 +126,8 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                 opened.requireReady();
                 opened.add(channel.observeState(opened::state));
             }
-            opened.add(subscriber.subscribe(opened.replyTopic, (session, message) -> opened.receive(session, message, false)));
-            opened.add(subscriber.subscribe(topic, (session, message) -> opened.receive(session, message, true)));
+            opened.add(subscriber.subscribe(opened.replyTopic, (session, message) -> opened.receive(session, message, false, sender)));
+            opened.add(subscriber.subscribe(topic, opened.requestListener()));
             if (channel != null) {
                 opened.state(channel.getStatus());
             }
@@ -152,6 +152,11 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     @Override
     @NotNull
     public CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
+        return send(message, sender);
+    }
+
+    @NotNull
+    private CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message, @NotNull Sender destination) {
         synchronized (lock) {
             if (registration == null || registration.closed) {
                 return CompletableFuture.failedFuture(new MessagingRequestReplyException(MessagingRequestReplyException.Reason.CLOSED));
@@ -179,7 +184,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             }
             String target = message.type() == MessagingRequestReplyMessage.Type.REQUEST ? topic : replyPrefix + message.replyTo();
             CompletableFuture<Void> result = new CompletableFuture<>();
-            Objects.requireNonNull(sender.send(new DDRemoteDamMessage(target, MESSAGE_TYPE, envelope))).whenComplete((ignored, error) -> {
+            Objects.requireNonNull(destination.send(new DDRemoteDamMessage(target, MESSAGE_TYPE, envelope))).whenComplete((ignored, error) -> {
                 sendBudget.release();
                 if (error == null) {
                     result.complete(null);
@@ -327,10 +332,34 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                 && !status.session().isSameSession(next.session());
             status = next;
             openingDisconnected |= opening && disconnected;
-            return disconnected && enqueue(null);
+            return disconnected && enqueue(null, sender);
         }
 
-        private void receive(@NotNull DDRemoteDamSessionInfo session, @NotNull DDRemoteDamMessage message, boolean requestTopic) {
+        @NotNull
+        private DDRemoteDamMessageListener requestListener() {
+            return new DDRemoteDamMessageListener() {
+                @Override
+                public void onMessage(@NotNull DDRemoteDamSessionInfo session, @NotNull DDRemoteDamMessage message) {
+                    receive(session, message, true, sender);
+                }
+
+                @Override
+                public void onMessage(
+                    @NotNull DDRemoteDamSessionInfo session,
+                    @NotNull DDRemoteDamMessage message,
+                    @NotNull DDRemoteDamMessageListener.ReplySender replySender
+                ) {
+                    receive(session, message, true, replySender::send);
+                }
+            };
+        }
+
+        private void receive(
+            @NotNull DDRemoteDamSessionInfo session,
+            @NotNull DDRemoteDamMessage message,
+            boolean requestTopic,
+            @NotNull Sender destination
+        ) {
             MessagingRequestReplyMessage<Map<String, Object>> frame = decode(message);
             if (frame == null || (requestTopic ? frame.type() != MessagingRequestReplyMessage.Type.REQUEST
                 : frame.type() == MessagingRequestReplyMessage.Type.REQUEST || !endpointId.equals(frame.replyTo()))) {
@@ -347,12 +376,12 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                         return;
                     }
                     drain = updateState(current);
-                    drain |= enqueue(frame);
+                    drain |= enqueue(frame, destination);
                 }
             }
             if (channel == null) {
                 try {
-                    deliver(frame);
+                    deliver(frame, destination);
                 } catch (RuntimeException | Error e) {
                     try {
                         close();
@@ -366,15 +395,15 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             }
         }
 
-        private void deliver(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
+        private void deliver(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message, @NotNull Sender destination) {
             if (message.type() == MessagingRequestReplyMessage.Type.REQUEST) {
-                listener.onRequest(message, DDRemoteDamRequestReplyTransport.this::send);
+                listener.onRequest(message, reply -> DDRemoteDamRequestReplyTransport.this.send(reply, destination));
             } else {
                 listener.onMessage(message);
             }
         }
 
-        private boolean enqueue(@Nullable MessagingRequestReplyMessage<Map<String, Object>> message) {
+        private boolean enqueue(@Nullable MessagingRequestReplyMessage<Map<String, Object>> message, @NotNull Sender destination) {
             if (message == null) {
                 if (!deliveries.isEmpty() && deliveries.getLast().message() == null) {
                     return false;
@@ -385,7 +414,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             } else if (deliveries.size() >= MAX_PENDING_DELIVERIES) {
                 return false;
             }
-            deliveries.add(new Delivery(message));
+            deliveries.add(new Delivery(message, destination));
             if (delivering) {
                 return false;
             }
@@ -407,7 +436,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                     if (delivery.message() == null) {
                         listener.onDisconnect();
                     } else {
-                        deliver(delivery.message());
+                        deliver(delivery.message(), delivery.destination());
                     }
                 }
             } catch (RuntimeException | Error e) {
@@ -450,6 +479,6 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         }
     }
 
-    private record Delivery(@Nullable MessagingRequestReplyMessage<Map<String, Object>> message) {
+    private record Delivery(@Nullable MessagingRequestReplyMessage<Map<String, Object>> message, @NotNull Sender destination) {
     }
 }

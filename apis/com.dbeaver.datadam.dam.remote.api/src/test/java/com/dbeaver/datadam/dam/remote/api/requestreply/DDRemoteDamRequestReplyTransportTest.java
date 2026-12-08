@@ -73,6 +73,24 @@ class DDRemoteDamRequestReplyTransportTest {
     }
 
     @Test
+    void repliesThroughTheSenderOfTheIncomingMessageInsteadOfTheDefaultSender() throws Exception {
+        FakeChannel callerChannel = new FakeChannel();
+        FakeChannel handlerChannel = new FakeChannel();
+        callerChannel.forward = message -> handlerChannel.subscriptions.stream()
+            .filter(subscription -> subscription.active && subscription.topic.equals(message.topic()))
+            .findFirst().orElseThrow().listener.onMessage(SESSION, message, reply -> {
+                callerChannel.deliver(SESSION, reply);
+                return CompletableFuture.completedFuture(null);
+            });
+        try (var handler = MessagingRequestReplyEndpoint.open(DDRemoteDamRequestReplyTransport.forChannel(handlerChannel, TOPIC));
+             var registration = handler.handle(payload -> Map.of("handled", true));
+             var caller = MessagingRequestReplyEndpoint.open(DDRemoteDamRequestReplyTransport.forChannel(callerChannel, TOPIC))) {
+            Assertions.assertEquals(Map.of("handled", true), caller.request(Map.of(), Duration.ofSeconds(2)));
+            Assertions.assertTrue(handlerChannel.sent.isEmpty());
+        }
+    }
+
+    @Test
     void routesRequestsAndRepliesToUniqueEndpointTopics() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRequestReplyTransport first = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
