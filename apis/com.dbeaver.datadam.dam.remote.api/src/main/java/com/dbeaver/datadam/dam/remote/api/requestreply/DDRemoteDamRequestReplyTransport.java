@@ -45,6 +45,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Semaphore;
+import java.util.function.Predicate;
 
 public final class DDRemoteDamRequestReplyTransport implements MessagingRequestReplyTransport<Map<String, Object>>, AutoCloseable {
     private static final String MESSAGE_TYPE = "datadam.requestreply.v1";
@@ -227,12 +228,24 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     }
 
     public static boolean matchesReply(@NotNull DDRemoteDamMessage request, @NotNull DDRemoteDamMessage reply) {
+        var matches = replyMatcher(request);
+        return matches != null && matches.test(reply);
+    }
+
+    @Nullable
+    public static Predicate<DDRemoteDamMessage> replyMatcher(@NotNull DDRemoteDamMessage request) {
         var original = decode(request);
-        var response = decode(reply);
-        return original != null && original.type() == MessagingRequestReplyMessage.Type.REQUEST
-            && response != null && response.type() != MessagingRequestReplyMessage.Type.REQUEST
-            && original.requestId().equals(response.requestId()) && original.replyTo().equals(response.replyTo())
-            && reply.topic().equals(replyPrefix(request.topic()) + original.replyTo());
+        if (original == null || original.type() != MessagingRequestReplyMessage.Type.REQUEST) {
+            return null;
+        }
+        UUID requestId = original.requestId();
+        UUID replyTo = original.replyTo();
+        String replyTopic = replyPrefix(request.topic()) + replyTo;
+        return reply -> {
+            var response = decode(reply);
+            return response != null && response.type() != MessagingRequestReplyMessage.Type.REQUEST
+                && requestId.equals(response.requestId()) && replyTo.equals(response.replyTo()) && replyTopic.equals(reply.topic());
+        };
     }
 
     @Nullable
