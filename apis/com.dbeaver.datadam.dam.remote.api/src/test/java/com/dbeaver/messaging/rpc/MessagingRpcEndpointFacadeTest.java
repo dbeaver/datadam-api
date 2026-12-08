@@ -31,7 +31,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
@@ -494,8 +493,7 @@ public class MessagingRpcEndpointFacadeTest extends MessagingRpcTestSupport {
     }
 
     private static final class LoopbackTransport<P> implements MessagingRpcTransport<P> {
-        private final Map<UUID, MessagingRequestReplyTransport.Listener<MessagingRpcMessage<P>>> listeners = new ConcurrentHashMap<>();
-        private final Map<UUID, String> topics = new ConcurrentHashMap<>();
+        private final Map<MessagingRequestReplyTransport.Listener<MessagingRpcMessage<P>>, String> listeners = new ConcurrentHashMap<>();
         private final Runnable onClose;
 
         private LoopbackTransport(@NotNull Runnable onClose) {
@@ -508,12 +506,10 @@ public class MessagingRpcEndpointFacadeTest extends MessagingRpcTestSupport {
             return new MessagingRequestReplyTransport<>() {
                 @NotNull
                 @Override
-                public MessagingSubscription subscribe(@NotNull UUID endpointId, @NotNull Listener<MessagingRpcMessage<P>> listener) {
-                    listeners.put(endpointId, listener);
-                    topics.put(endpointId, topic);
+                public MessagingSubscription subscribe(@NotNull Listener<MessagingRpcMessage<P>> listener) {
+                    listeners.put(listener, topic);
                     return () -> {
-                        listeners.remove(endpointId, listener);
-                        topics.remove(endpointId);
+                        listeners.remove(listener);
                         onClose.run();
                     };
                 }
@@ -521,8 +517,8 @@ public class MessagingRpcEndpointFacadeTest extends MessagingRpcTestSupport {
                 @NotNull
                 @Override
                 public CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<MessagingRpcMessage<P>> message) {
-                    List.copyOf(listeners.entrySet()).stream().filter(entry -> topic.equals(topics.get(entry.getKey())))
-                        .forEach(entry -> entry.getValue().onMessage(message));
+                    List.copyOf(listeners.entrySet()).stream().filter(entry -> topic.equals(entry.getValue()))
+                        .forEach(entry -> entry.getKey().onMessage(message));
                     return CompletableFuture.completedFuture(null);
                 }
             };

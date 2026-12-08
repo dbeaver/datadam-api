@@ -37,7 +37,6 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
@@ -868,7 +867,6 @@ public class MessagingRpcEndpointTest extends MessagingRpcTestSupport {
             @NotNull
             @Override
             public MessagingSubscription subscribe(
-                @NotNull UUID endpointId,
                 @NotNull Listener<MessagingRpcMessage<Object>> listener
             ) throws MessagingRequestReplyException {
                 throw expected;

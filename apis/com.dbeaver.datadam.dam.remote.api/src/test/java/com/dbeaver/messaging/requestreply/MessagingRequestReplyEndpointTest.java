@@ -36,7 +36,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -83,7 +82,7 @@ class MessagingRequestReplyEndpointTest {
         try (var endpoint = MessagingRequestReplyEndpoint.open(transport)) {
             assertEquals(1, transport.listeners.size());
             transport.sender = message -> {
-                assertTrue(transport.listeners.containsKey(message.replyTo()));
+                assertEquals(1, transport.listeners.size());
                 transport.deliver(message.response("immediate reply"));
                 return acknowledgement;
             };
@@ -251,15 +250,12 @@ class MessagingRequestReplyEndpointTest {
             }
             List<MessagingRequestReplyMessage<String>> requests = new ArrayList<>();
             Set<UUID> requestIds = new HashSet<>();
-            Set<UUID> replyTargets = new HashSet<>();
             for (int index = 0; index < results.size(); index++) {
                 MessagingRequestReplyMessage<String> request = transport.next();
                 requests.add(request);
                 assertEquals(MessagingRequestReplyMessage.Type.REQUEST, request.type());
                 assertTrue(requestIds.add(request.requestId()));
-                replyTargets.add(request.replyTo());
             }
-            assertEquals(1, replyTargets.size());
             for (int index = requests.size() - 1; index >= 0; index--) {
                 MessagingRequestReplyMessage<String> request = requests.get(index);
                 transport.deliver(request.response("reply:" + request.payload()));
@@ -288,7 +284,7 @@ class MessagingRequestReplyEndpointTest {
              })) {
             var first = request("first");
             var second = request("second");
-            var listener = transport.listeners.values().iterator().next();
+            var listener = transport.listeners.getFirst();
             listener.onRequest(first, reply -> {
                 firstReply.complete(reply);
                 return CompletableFuture.completedFuture(null);
@@ -454,7 +450,7 @@ class MessagingRequestReplyEndpointTest {
     }
 
     @Test
-    void isolatesReplyTargetsAndIgnoresUnknownAndDuplicateResponses() throws Exception {
+    void isolatesCallsAcrossEndpointsAndIgnoresUnknownAndDuplicateReplies() throws Exception {
         var transport = new MemoryTransport();
         try (var first = MessagingRequestReplyEndpoint.open(transport);
              var second = MessagingRequestReplyEndpoint.open(transport)) {
@@ -462,13 +458,7 @@ class MessagingRequestReplyEndpointTest {
             MessagingRequestReplyMessage<String> firstRequest = transport.next();
             final Future<String> secondResult = async(() -> second.request("second"));
             MessagingRequestReplyMessage<String> secondRequest = transport.next();
-            assertNotEquals(firstRequest.replyTo(), secondRequest.replyTo());
-
-            transport.deliver(new MessagingRequestReplyMessage<>(firstRequest.requestId(), secondRequest.replyTo(),
-                MessagingRequestReplyMessage.Type.RESPONSE, "wrong endpoint", null));
-            transport.deliver(new MessagingRequestReplyMessage<>(secondRequest.requestId(), firstRequest.replyTo(),
-                MessagingRequestReplyMessage.Type.ERROR, null, MessagingRequestReplyMessage.Error.HANDLER_FAILED));
-            var unknown = MessagingRequestReplyMessage.request(UUID.randomUUID(), firstRequest.replyTo(), "unknown");
+            var unknown = request("unknown");
             transport.deliver(unknown.response("unknown response"));
             transport.deliver(unknown.failure(MessagingRequestReplyMessage.Error.NO_HANDLER));
             assertFalse(firstResult.isDone());
@@ -678,42 +668,33 @@ class MessagingRequestReplyEndpointTest {
     }
 
     @Test
-    void treatsIncomingRequestIdentityAsThePairOfOriginAndRequestId() throws Exception {
+    void ignoresAnIncomingRequestWithTheSameIdWhileTheFirstIsRunning() throws Exception {
         var transport = new MemoryTransport();
-        var entered = new CountDownLatch(2);
+        var entered = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var calls = new AtomicInteger();
-        var handlerThreads = new ConcurrentHashMap<String, Thread>();
         try (var endpoint = MessagingRequestReplyEndpoint.open(transport, options(1, 2));
              var registration = endpoint.handle(payload -> {
                  calls.incrementAndGet();
-                 handlerThreads.put(payload, Thread.currentThread());
                  entered.countDown();
                  await(release);
                  return "reply:" + payload;
              })) {
             try {
                 UUID requestId = UUID.randomUUID();
-                var first = MessagingRequestReplyMessage.request(requestId, UUID.randomUUID(), "first origin");
-                var second = MessagingRequestReplyMessage.request(requestId, UUID.randomUUID(), "second origin");
+                var first = MessagingRequestReplyMessage.request(requestId, "first");
+                var duplicate = MessagingRequestReplyMessage.request(requestId, "duplicate");
                 Thread firstDelivery = start(() -> transport.deliver(first));
-                Thread secondDelivery = start(() -> transport.deliver(second));
                 await(entered);
-                assertSame(firstDelivery, handlerThreads.get("first origin"));
-                assertSame(secondDelivery, handlerThreads.get("second origin"));
-                transport.deliver(first);
-                transport.deliver(second);
-                assertEquals(2, calls.get());
+                transport.deliver(duplicate);
+                assertEquals(1, calls.get());
                 assertTrue(transport.sent.isEmpty());
 
                 release.countDown();
 
-                assertEquals(Set.of(first.response("reply:first origin"), second.response("reply:second origin")),
-                    Set.of(transport.next(), transport.next()));
-                for (Thread thread : handlerThreads.values()) {
-                    join(thread);
-                }
-                assertEquals(2, calls.get());
+                assertEquals(first.response("reply:first"), transport.next());
+                join(firstDelivery);
+                assertEquals(1, calls.get());
                 assertTrue(transport.sent.isEmpty());
             } finally {
                 release.countDown();
@@ -781,8 +762,7 @@ class MessagingRequestReplyEndpointTest {
                 try {
                     final Future<String> pending = async(() -> endpoint.request("pending"));
                     MessagingRequestReplyMessage<String> outgoing = transport.next();
-                    MessagingRequestReplyTransport.Listener<String> oldListener = transport.listeners.get(outgoing.replyTo());
-                    assertNotNull(oldListener);
+                    MessagingRequestReplyTransport.Listener<String> oldListener = transport.listeners.getFirst();
                     start(() -> oldListener.onMessage(request("incoming")));
                     await(entered);
 
@@ -794,7 +774,7 @@ class MessagingRequestReplyEndpointTest {
                     assertEquals(1, transport.subscriptionCloses.get());
                     assertEquals(1, transport.listeners.size());
                     assertFalse(transport.closed);
-                    assertFalse(transport.listeners.containsKey(outgoing.replyTo()));
+                    assertFalse(transport.listeners.contains(oldListener));
                     failure(MessagingRequestReplyException.Reason.CLOSED, () -> endpoint.request("closed"));
                     assertThrows(IllegalStateException.class, () -> endpoint.handle(payload -> payload));
                     oldListener.onMessage(request("after close"));
@@ -832,7 +812,6 @@ class MessagingRequestReplyEndpointTest {
             final Future<String> fresh = async(() -> endpoint.request("fresh"));
             MessagingRequestReplyMessage<String> freshRequest = transport.next();
             assertEquals("fresh", freshRequest.payload());
-            assertEquals(firstRequest.replyTo(), freshRequest.replyTo());
             transport.deliver(firstRequest.response("old first reply"));
             transport.deliver(secondRequest.failure(MessagingRequestReplyMessage.Error.HANDLER_FAILED));
             assertFalse(fresh.isDone());
@@ -927,7 +906,7 @@ class MessagingRequestReplyEndpointTest {
         var transport = new MessagingRequestReplyTransport<String>() {
             @NotNull
             @Override
-            public MessagingSubscription subscribe(@NotNull UUID endpointId, @NotNull Listener<String> listener)
+            public MessagingSubscription subscribe(@NotNull Listener<String> listener)
                     throws MessagingRequestReplyException {
                 throw expected;
             }
@@ -951,7 +930,7 @@ class MessagingRequestReplyEndpointTest {
 
     @NotNull
     private static MessagingRequestReplyMessage<String> request(@NotNull String payload) {
-        return MessagingRequestReplyMessage.request(UUID.randomUUID(), UUID.randomUUID(), payload);
+        return MessagingRequestReplyMessage.request(UUID.randomUUID(), payload);
     }
 
     @NotNull
@@ -1027,7 +1006,7 @@ class MessagingRequestReplyEndpointTest {
     }
 
     private static final class MemoryTransport implements MessagingRequestReplyTransport<String>, AutoCloseable {
-        private final Map<UUID, Listener<String>> listeners = new ConcurrentHashMap<>();
+        private final List<Listener<String>> listeners = new CopyOnWriteArrayList<>();
         private final BlockingQueue<MessagingRequestReplyMessage<String>> sent = new LinkedBlockingQueue<>();
         private final AtomicInteger subscriptionCloses = new AtomicInteger();
         private volatile Function<MessagingRequestReplyMessage<String>, CompletionStage<Void>> sender =
@@ -1038,11 +1017,11 @@ class MessagingRequestReplyEndpointTest {
 
         @NotNull
         @Override
-        public MessagingSubscription subscribe(@NotNull UUID endpointId, @NotNull Listener<String> listener) {
+        public MessagingSubscription subscribe(@NotNull Listener<String> listener) {
             assertFalse(closed);
-            assertNull(listeners.putIfAbsent(endpointId, listener));
+            listeners.add(listener);
             return () -> {
-                if (listeners.remove(endpointId, listener)) {
+                if (listeners.remove(listener)) {
                     subscriptionCloses.incrementAndGet();
                 }
             };
@@ -1066,11 +1045,11 @@ class MessagingRequestReplyEndpointTest {
         }
 
         private void deliver(@NotNull MessagingRequestReplyMessage<String> message) {
-            List.copyOf(listeners.values()).forEach(listener -> listener.onMessage(message));
+            List.copyOf(listeners).forEach(listener -> listener.onMessage(message));
         }
 
         private void disconnect() {
-            List.copyOf(listeners.values()).forEach(Listener::onDisconnect);
+            List.copyOf(listeners).forEach(Listener::onDisconnect);
         }
 
         @NotNull

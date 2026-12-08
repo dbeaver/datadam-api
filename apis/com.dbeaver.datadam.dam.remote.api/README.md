@@ -154,7 +154,7 @@ or `CLOSED` state. Only `CONNECTED` carries `session()` information; `isReady()`
 subscription closes only that observer. Initial notification can be synchronous; later callbacks run on the notifying
 thread. Consumers derive connection transitions from these ordered state snapshots.
 
-`DDRemoteDamRequestReplyTransport` adapts a scoped channel to `MessagingRequestReplyEndpoint<JsonObject>`:
+`DDRemoteDamRequestReplyTransport` adapts a scoped channel to `MessagingRequestReplyEndpoint<Map<String, Object>>`:
 
 ```java
 var transport = DDRemoteDamRequestReplyTransport.forChannel(channel, "documents");
@@ -166,14 +166,13 @@ try (var requests = MessagingRequestReplyEndpoint.open(transport)) {
 Open a physical-channel endpoint after readiness. Opening while disconnected or closed fails without retaining
 subscriptions. Endpoints can stay installed across reconnects, but pending calls fail at disconnection and are not replayed.
 The peer installs `requests.handle(payload -> process(payload))`. Use distinct topics for independently handled services.
-Each endpoint installs its private reply route before accepting calls; replies return to the originating endpoint.
+Requests carry the handler topic. Replies return without a topic on the same connection; the request/reply layer
+matches them to pending calls by `requestId`.
 Null responses represent successful completion without a value. This lower layer exposes protocol error codes without
 application exception details; typed RPC adds its own diagnostics.
 
-The bridge message type remains `datadam.requestreply.v1`. Envelopes contain `requestId`, `replyTo`, `type`, and either
-`data` or `error`. `replyTo` is an endpoint UUID, not a network address. Private topics remain
-`datadam.reply.v1.<SHA-256(request-topic)>.<endpoint-UUID>` and fit metadata limits for maximum-length topics.
-Closing an endpoint removes both receiving routes and owned work without closing a shared channel.
+The bridge message type remains `datadam.requestreply.v1`. Its payload contains `requestId`, `type`, and either `data`
+or `error`. Closing an endpoint removes its topic and direct subscriptions without closing a shared channel.
 
 `request` blocks a worker or virtual thread. Ordinary sends confirm transport sending, not peer receipt or business
 completion. Physical channels notify disconnection and fail pending calls.

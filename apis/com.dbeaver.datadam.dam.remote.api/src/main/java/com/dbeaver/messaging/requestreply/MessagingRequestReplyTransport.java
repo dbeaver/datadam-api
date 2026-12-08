@@ -19,13 +19,12 @@ package com.dbeaver.messaging.requestreply;
 import org.jkiss.code.NotNull;
 
 import java.time.Duration;
-import java.util.UUID;
 import java.util.concurrent.CompletionStage;
 
 /** Provides asynchronous request/reply message transport for a selected peer. */
 public interface MessagingRequestReplyTransport<P> {
     @NotNull
-    MessagingSubscription subscribe(@NotNull UUID endpointId, @NotNull Listener<P> listener) throws MessagingRequestReplyException;
+    MessagingSubscription subscribe(@NotNull Listener<P> listener) throws MessagingRequestReplyException;
 
     @NotNull
     CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<P> message);
