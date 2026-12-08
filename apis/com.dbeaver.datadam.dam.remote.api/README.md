@@ -213,6 +213,12 @@ offset, then 1 to 32 KiB of raw data. The UUID and offset use big-endian byte or
 delimits the data; there is no Base64 or chunk count. Transfer state, routing, and credit enforcement sit above the
 codec.
 
+`DDRemoteDamStreamReceiver` owns one inbound transfer and its fixed-size receive buffer. Receiving a chunk
+advances the acknowledgement but not the limit. Reading from the buffer can return a larger limit to send back.
+`read` does not wait for data: zero means no progress, and `-1` means a valid `stream.end` was received and the buffer
+is empty. A failed, cancelled, or prematurely closed transfer throws on read instead. The receiver does not send
+messages, run an executor, or manage the combined receive budget of a connection.
+
 ## Typed RPC
 
 Service contracts are grouped by their implementation side: `service.desktop` for Desktop and `service.web` for
