@@ -33,7 +33,8 @@ public record MessagingRpcMessage<P>(
     @Nullable P payload,
     @Nullable Error error,
     @Nullable MessagingRpcExceptionDetails exception,
-    @Nullable Input input
+    @Nullable Input input,
+    @Nullable InputStream streamResult
 ) {
     public enum Type {
         REQUEST, RESPONSE, ERROR
@@ -50,7 +51,14 @@ public record MessagingRpcMessage<P>(
         @NotNull Type type, @Nullable String operation, @NotNull List<P> arguments, @Nullable P payload,
         @Nullable Error error, @Nullable MessagingRpcExceptionDetails exception
     ) {
-        this(type, operation, arguments, payload, error, exception, null);
+        this(type, operation, arguments, payload, error, exception, null, null);
+    }
+
+    public MessagingRpcMessage(
+        @NotNull Type type, @Nullable String operation, @NotNull List<P> arguments, @Nullable P payload,
+        @Nullable Error error, @Nullable MessagingRpcExceptionDetails exception, @Nullable Input input
+    ) {
+        this(type, operation, arguments, payload, error, exception, input, null);
     }
 
     public MessagingRpcMessage {
@@ -59,6 +67,9 @@ public record MessagingRpcMessage<P>(
         if (input != null && (type != Type.REQUEST || input.index() < 0 || input.index() >= arguments.size()
             || arguments.get(input.index()) != null)) {
             throw new IllegalArgumentException("Invalid RPC input stream argument");
+        }
+        if (streamResult != null && (type != Type.RESPONSE || payload != null)) {
+            throw new IllegalArgumentException("Invalid RPC stream result");
         }
         if (exception != null && type != Type.ERROR) {
             throw new IllegalArgumentException("RPC exception details require an error response");
@@ -86,6 +97,11 @@ public record MessagingRpcMessage<P>(
     @NotNull
     public static <P> MessagingRpcMessage<P> response(@Nullable P payload) {
         return new MessagingRpcMessage<>(Type.RESPONSE, null, List.of(), payload, null, null);
+    }
+
+    @NotNull
+    public static <P> MessagingRpcMessage<P> streamResult(@NotNull InputStream source) {
+        return new MessagingRpcMessage<>(Type.RESPONSE, null, List.of(), null, null, null, null, Objects.requireNonNull(source));
     }
 
     @NotNull

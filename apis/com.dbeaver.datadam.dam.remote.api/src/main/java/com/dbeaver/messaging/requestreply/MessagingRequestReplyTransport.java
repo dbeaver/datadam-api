@@ -38,6 +38,9 @@ public interface MessagingRequestReplyTransport<P> {
         request.run();
     }
 
+    default void discardResponse(@NotNull P response) {
+    }
+
     @FunctionalInterface
     interface ReplySender<P> {
         @NotNull

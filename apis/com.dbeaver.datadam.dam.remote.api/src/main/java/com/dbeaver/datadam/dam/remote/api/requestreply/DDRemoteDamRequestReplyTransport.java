@@ -31,6 +31,7 @@ import com.dbeaver.messaging.requestreply.MessagingSubscription;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -80,6 +81,11 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             @NotNull InputStream input,
             @NotNull CompletionStage<Void> callDone
         );
+    }
+
+    @FunctionalInterface
+    public interface StreamReplySender {
+        void send(@NotNull Function<UUID, DDRemoteDamMessage> header, @NotNull InputStream source) throws IOException;
     }
 
     /** Registers topic listeners for a selected peer. */
@@ -208,6 +214,22 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         @NotNull UploadSender destination
     ) {
         return submit(() -> destination.send(id -> encode(header.apply(id)), input, callDone));
+    }
+
+    @NotNull
+    public CompletionStage<Void> send(
+        @NotNull Function<UUID, MessagingRequestReplyMessage<Map<String, Object>>> header,
+        @NotNull InputStream source,
+        @NotNull StreamReplySender destination
+    ) {
+        return submit(() -> {
+            try {
+                destination.send(id -> encode(header.apply(id)), source);
+                return CompletableFuture.completedFuture(null);
+            } catch (IOException e) {
+                return CompletableFuture.failedFuture(e);
+            }
+        });
     }
 
     @NotNull

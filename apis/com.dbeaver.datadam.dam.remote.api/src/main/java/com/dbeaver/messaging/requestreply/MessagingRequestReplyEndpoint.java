@@ -28,12 +28,14 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
+import java.util.function.UnaryOperator;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -102,6 +104,13 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
 
     @Nullable
     public P request(@NotNull P payload, @NotNull Duration timeout) throws MessagingRequestReplyException, InterruptedException {
+        return request(payload, timeout, null);
+    }
+
+    @Nullable
+    public P request(
+        @NotNull P payload, @NotNull Duration timeout, @Nullable UnaryOperator<P> prepareResponse
+    ) throws MessagingRequestReplyException, InterruptedException {
         Objects.requireNonNull(payload);
         long nanos = MessagingRequestReplyOptions.requireTimeout(timeout);
         if (Thread.interrupted()) {
@@ -109,7 +118,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         }
         long started = nanoTime.getAsLong();
         UUID requestId = UUID.randomUUID();
-        Pending call = new Pending(started, nanos);
+        Pending call = new Pending(started, nanos, prepareResponse);
         long traceStarted = log.isLoggable(Level.FINE) ? System.nanoTime() : 0;
         String outcome = "success";
         try {
@@ -141,6 +150,12 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
             throw e;
         } catch (InterruptedException e) {
             outcome = "INTERRUPTED";
+            synchronized (lock) {
+                pending.remove(requestId, call);
+            }
+            if (call.result.state() == Future.State.SUCCESS) {
+                discardResponse(call.result.resultNow());
+            }
             throw e;
         } finally {
             synchronized (lock) {
@@ -227,7 +242,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                         call.result.completeExceptionally(
                             new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT, null, message.requestId()));
                     } else if (message.type() == MessagingRequestReplyMessage.Type.RESPONSE) {
-                        call.result.complete(message.payload());
+                        call.completeResponse(message.payload());
                     } else {
                         call.result.completeExceptionally(
                             new MessagingRequestReplyException(Objects.requireNonNull(message.error()), message.requestId()));
@@ -290,7 +305,18 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                 }
             });
         } catch (RuntimeException e) {
+            discardResponse(message.payload());
             log.log(Level.FINE, "Reply for request {0} could not be sent", message.requestId());
+        }
+    }
+
+    private void discardResponse(@Nullable P response) {
+        if (response != null) {
+            try {
+                transport.discardResponse(response);
+            } catch (RuntimeException e) {
+                log.log(Level.FINE, "Undelivered RPC response could not be closed");
+            }
         }
     }
 
@@ -329,10 +355,21 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         private final long started;
         private final long nanos;
         private final CompletableFuture<P> result = new CompletableFuture<>();
+        @Nullable
+        private final UnaryOperator<P> prepareResponse;
 
-        private Pending(long started, long nanos) {
+        private Pending(long started, long nanos, @Nullable UnaryOperator<P> prepareResponse) {
             this.started = started;
             this.nanos = nanos;
+            this.prepareResponse = prepareResponse;
+        }
+
+        private void completeResponse(@Nullable P response) {
+            try {
+                result.complete(response == null || prepareResponse == null ? response : prepareResponse.apply(response));
+            } catch (RuntimeException e) {
+                result.completeExceptionally(e);
+            }
         }
 
         private long remaining() {
@@ -445,13 +482,18 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
             } finally {
                 closePrepared();
             }
+            boolean connected;
             synchronized (lock) {
-                if (closed || acceptedGeneration != generation) {
-                    return;
+                connected = !closed && acceptedGeneration == generation;
+                if (connected) {
+                    incoming.remove(message.requestId(), this);
                 }
-                incoming.remove(message.requestId(), this);
             }
-            sendReply(reply, replySender);
+            if (connected) {
+                sendReply(reply, replySender);
+            } else {
+                discardResponse(reply.payload());
+            }
         }
     }
 }
