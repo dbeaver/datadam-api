@@ -181,15 +181,15 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
     }
 
     private void sendRequest(@NotNull UUID requestId, @NotNull P payload, @NotNull Pending call) {
-        synchronized (lock) {
-            if (pending.get(requestId) != call) {
-                return;
-            }
-        }
         long remaining = call.remaining();
         if (remaining <= 0) {
             fail(requestId, call, new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT, null, requestId));
             return;
+        }
+        synchronized (lock) {
+            if (pending.get(requestId) != call) {
+                return;
+            }
         }
         try {
             transport.sendRequest(MessagingRequestReplyMessage.request(requestId, payload), Duration.ofNanos(remaining))
