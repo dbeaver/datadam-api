@@ -32,6 +32,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -259,13 +260,20 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         }
         if (accepted != null) {
             try {
+                accepted.prepare();
+            } catch (Exception e) {
+                if (e instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+                accepted.reject();
+                sendReply(message.failure(MessagingRequestReplyMessage.Error.HANDLER_FAILED), replySender);
+                return;
+            }
+            try {
                 transport.executeRequest(accepted);
                 return;
             } catch (RejectedExecutionException e) {
-                accepted.task.cancel(false);
-                synchronized (lock) {
-                    incoming.remove(message.requestId(), accepted);
-                }
+                accepted.reject();
             }
         }
         sendReply(message.failure(rejection), replySender);
@@ -354,6 +362,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         private final MessagingRequestHandler<P> requestHandler;
         private final MessagingRequestReplyTransport.ReplySender<P> replySender;
         private final long acceptedGeneration;
+        private final AtomicReference<MessagingRequestHandler.Prepared<P>> prepared = new AtomicReference<>();
         private final FutureTask<Void> task;
 
         private Incoming(
@@ -369,7 +378,44 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
             this.task = new FutureTask<>(() -> {
                 process();
                 return null;
-            });
+            }) {
+                @Override
+                protected void done() {
+                    if (isCancelled()) {
+                        closePrepared();
+                    }
+                }
+            };
+        }
+
+        private void prepare() throws Exception {
+            if (!task.isCancelled()) {
+                prepared.set(Objects.requireNonNull(requestHandler.prepare(Objects.requireNonNull(message.payload()))));
+                if (task.isCancelled()) {
+                    closePrepared();
+                }
+            }
+        }
+
+        private void closePrepared() {
+            var request = prepared.getAndSet(null);
+            if (request != null) {
+                try {
+                    request.close();
+                } catch (Exception e) {
+                    if (e instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                    }
+                    log.log(Level.FINE, "Request {0} could not be closed", message.requestId());
+                }
+            }
+        }
+
+        private void reject() {
+            task.cancel(false);
+            synchronized (lock) {
+                incoming.remove(message.requestId(), this);
+            }
         }
 
         @Override
@@ -384,14 +430,20 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         }
 
         private void process() {
+            var request = prepared.get();
+            if (request == null) {
+                return;
+            }
             MessagingRequestReplyMessage<P> reply;
             try {
-                reply = message.response(requestHandler.handle(Objects.requireNonNull(message.payload())));
+                reply = message.response(request.handle());
             } catch (Exception e) {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
                 }
                 reply = message.failure(MessagingRequestReplyMessage.Error.HANDLER_FAILED);
+            } finally {
+                closePrepared();
             }
             synchronized (lock) {
                 if (closed || acceptedGeneration != generation) {

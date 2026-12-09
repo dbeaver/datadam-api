@@ -24,4 +24,19 @@ import org.jkiss.code.Nullable;
 public interface MessagingRequestHandler<P> {
     @Nullable
     P handle(@NotNull P request) throws Exception;
+
+    @NotNull
+    default Prepared<P> prepare(@NotNull P request) throws Exception {
+        return () -> handle(request);
+    }
+
+    @FunctionalInterface
+    interface Prepared<P> extends AutoCloseable {
+        @Nullable
+        P handle() throws Exception;
+
+        @Override
+        default void close() throws Exception {
+        }
+    }
 }
