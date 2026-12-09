@@ -482,6 +482,15 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             } catch (ReflectiveOperationException | RuntimeException e) {
                 return MessagingRpcMessage.failure(MessagingRpcMessage.Error.HANDLER_FAILED, MessagingRpcExceptionDetails.capture(e));
             }
+            return encodeResult(registration.codec, operation, result);
+        }
+
+        @NotNull
+        private MessagingRpcMessage<P> encodeResult(
+            @NotNull MessagingRpcCodec<P> codec,
+            @NotNull Method operation,
+            @Nullable Object result
+        ) {
             if (operation.getReturnType() == void.class) {
                 return MessagingRpcMessage.response(null);
             }
@@ -490,7 +499,7 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
                     ? MessagingRpcMessage.streamResult(stream) : MessagingRpcMessage.failure(MessagingRpcMessage.Error.CODEC_FAILED);
             }
             try {
-                return MessagingRpcMessage.response(registration.codec.encode(result, operation.getGenericReturnType()));
+                return MessagingRpcMessage.response(codec.encode(result, operation.getGenericReturnType()));
             } catch (Exception e) {
                 restoreInterruption(e);
                 return MessagingRpcMessage.failure(MessagingRpcMessage.Error.CODEC_FAILED, MessagingRpcExceptionDetails.capture(e));

@@ -110,6 +110,7 @@ class DDRemoteDamStreamSenderTest {
                     case CANCEL -> sender.cancel(new Cancel(TRANSFER));
                     case ERROR -> sender.fail(new Error(TRANSFER));
                     case CLOSE -> sender.close();
+                    default -> throw new AssertionError("Unexpected stop: " + stop);
                 }
                 sender.receive(new Credit(TRANSFER, 8L, null));
 
