@@ -147,6 +147,7 @@ public final class DDRemoteDamStreams implements AutoCloseable {
         @NotNull String reason
     ) {
         CompletableFuture<?> waiter;
+        CompletableFuture<Void> completion = null;
         synchronized (this) {
             Incoming stream = incoming.get(transferId);
             if (stream != null) {
@@ -160,9 +161,11 @@ public final class DDRemoteDamStreams implements AutoCloseable {
                 }
                 stopSending.accept(outbound.sender);
                 waiter = outbound.readiness.take();
+                completion = outbound.completion;
             }
         }
         failWaiter(waiter, reason);
+        failWaiter(completion, reason);
     }
 
     @Override
@@ -177,6 +180,7 @@ public final class DDRemoteDamStreams implements AutoCloseable {
             for (Outgoing stream : outgoing.values()) {
                 stream.sender.close();
                 collectWaiter(waiters, stream.readiness);
+                waiters.add(stream.completion);
             }
             incoming.clear();
             outgoing.clear();
@@ -310,6 +314,7 @@ public final class DDRemoteDamStreams implements AutoCloseable {
         private final UUID transferId;
         private final DDRemoteDamStreamSender sender;
         private final Readiness<Integer> readiness = new Readiness<>();
+        private final CompletableFuture<Void> completion = new CompletableFuture<>();
 
         private Outgoing(@NotNull Start start) {
             transferId = start.transferId();
@@ -318,6 +323,11 @@ public final class DDRemoteDamStreams implements AutoCloseable {
 
         public int writableBytes() {
             return sender.writableBytes();
+        }
+
+        @NotNull
+        public CompletionStage<Void> completion() {
+            return completion.minimalCompletionStage();
         }
 
         @NotNull
@@ -349,6 +359,7 @@ public final class DDRemoteDamStreams implements AutoCloseable {
                 waiter = readiness.take();
             }
             failWaiter(waiter, "Stream has ended");
+            completion.complete(null);
             return end;
         }
 
@@ -361,6 +372,7 @@ public final class DDRemoteDamStreams implements AutoCloseable {
                 waiter = readiness.take();
             }
             failWaiter(waiter, "Stream was closed");
+            failWaiter(completion, "Stream was closed");
         }
     }
 }

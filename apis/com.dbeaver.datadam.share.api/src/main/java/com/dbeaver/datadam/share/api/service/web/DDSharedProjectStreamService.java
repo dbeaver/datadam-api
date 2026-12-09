@@ -25,8 +25,13 @@ import java.io.InputStream;
 import java.util.UUID;
 
 public interface DDSharedProjectStreamService extends DDSharedProjectService {
+    int MAX_DOWNLOAD_HEADER_BYTES = 64 * 1024;
+
     @NotNull
     DDSharedProjectRevision pushProjectConfiguration(
         @NotNull UUID projectId, @NotNull DDSharedProjectUpload upload, @NotNull InputStream ciphertext
     ) throws DDShareException;
+
+    @NotNull
+    InputStream pullProjectConfigurationStream(@NotNull UUID projectId) throws DDShareException;
 }

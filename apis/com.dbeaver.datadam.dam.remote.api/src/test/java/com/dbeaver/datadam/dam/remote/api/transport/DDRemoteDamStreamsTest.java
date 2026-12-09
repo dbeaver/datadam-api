@@ -143,6 +143,7 @@ class DDRemoteDamStreamsTest {
 
             assertEquals(0, stream.whenWritable().toCompletableFuture().getNow(-1).intValue());
             assertEquals(new End(FIRST, 3), stream.end());
+            stream.completion().toCompletableFuture().get(1, TimeUnit.SECONDS);
         }
     }
 
@@ -152,9 +153,11 @@ class DDRemoteDamStreamsTest {
             var first = streams.accept(new Start(FIRST, null));
             var failed = first.whenReadable();
             UUID outboundId = UUID.randomUUID();
-            var outbound = streams.open(new Start(outboundId, null)).whenWritable();
+            var outbound = streams.open(new Start(outboundId, null));
+            var writable = outbound.whenWritable();
             streams.receive(new Cancel(outboundId));
-            assertStopped(outbound);
+            assertStopped(writable);
+            assertStopped(outbound.completion());
             assertFalse(failed.toCompletableFuture().isDone());
             streams.receive(new Error(FIRST));
             assertStopped(failed);
@@ -190,6 +193,7 @@ class DDRemoteDamStreamsTest {
 
             assertStopped(readable);
             assertStopped(writable);
+            assertStopped(outbound.completion());
             assertThrows(IOException.class, () -> inbound.read(ByteBuffer.allocate(1)));
             assertEquals(0, outbound.writableBytes());
             assertThrows(IllegalStateException.class, outbound::end);
