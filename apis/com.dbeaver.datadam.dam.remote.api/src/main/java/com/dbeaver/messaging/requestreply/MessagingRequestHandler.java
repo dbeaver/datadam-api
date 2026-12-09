@@ -37,6 +37,7 @@ public interface MessagingRequestHandler<P> {
 
         @Override
         default void close() throws Exception {
+            // By default, the prepared request owns no resources to release.
         }
     }
 }

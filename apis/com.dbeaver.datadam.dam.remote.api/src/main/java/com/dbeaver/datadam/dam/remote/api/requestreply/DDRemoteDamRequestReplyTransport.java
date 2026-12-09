@@ -480,11 +480,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                 try {
                     deliver(frame, destination);
                 } catch (RuntimeException | Error e) {
-                    try {
-                        close();
-                    } catch (RuntimeException closeFailure) {
-                        e.addSuppressed(closeFailure);
-                    }
+                    closeAfterDeliveryFailure(e);
                     throw e;
                 }
             } else if (drain) {
@@ -537,12 +533,16 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                     }
                 }
             } catch (RuntimeException | Error e) {
-                try {
-                    close();
-                } catch (RuntimeException closeFailure) {
-                    e.addSuppressed(closeFailure);
-                }
+                closeAfterDeliveryFailure(e);
                 throw e;
+            }
+        }
+
+        private void closeAfterDeliveryFailure(@NotNull Throwable failure) {
+            try {
+                close();
+            } catch (RuntimeException closeFailure) {
+                failure.addSuppressed(closeFailure);
             }
         }
 

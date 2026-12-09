@@ -39,6 +39,7 @@ public interface MessagingRequestReplyTransport<P> {
     }
 
     default void discardResponse(@NotNull P response) {
+        // By default, discarded responses require no explicit cleanup.
     }
 
     @FunctionalInterface

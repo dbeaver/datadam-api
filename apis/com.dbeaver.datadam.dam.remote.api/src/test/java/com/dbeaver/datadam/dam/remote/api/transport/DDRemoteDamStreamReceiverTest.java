@@ -104,6 +104,7 @@ class DDRemoteDamStreamReceiverTest {
                     case ERROR -> receiver.fail(new Error(TRANSFER));
                     case CANCEL -> receiver.cancel(new Cancel(TRANSFER));
                     case CLOSE -> receiver.close();
+                    default -> throw new AssertionError("Unexpected stop: " + stop);
                 }
 
                 var output = ByteBuffer.allocate(4);

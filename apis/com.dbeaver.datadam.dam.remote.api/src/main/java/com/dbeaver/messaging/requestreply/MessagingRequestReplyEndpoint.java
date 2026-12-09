@@ -122,15 +122,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         long traceStarted = log.isLoggable(Level.FINE) ? System.nanoTime() : 0;
         String outcome = "success";
         try {
-            synchronized (lock) {
-                if (closed) {
-                    throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.CLOSED, null, requestId);
-                }
-                if (pending.size() >= options.maxPendingRequests()) {
-                    throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.OVERLOADED, null, requestId);
-                }
-                pending.put(requestId, call);
-            }
+            registerPending(requestId, call);
             sendRequest(requestId, payload, call);
             try {
                 return call.result.get(Math.max(0, call.remaining()), TimeUnit.NANOSECONDS);
@@ -177,6 +169,18 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
             }
             handler = new HandlerRegistration(requestHandler);
             return handler;
+        }
+    }
+
+    private void registerPending(@NotNull UUID requestId, @NotNull Pending call) throws MessagingRequestReplyException {
+        synchronized (lock) {
+            if (closed) {
+                throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.CLOSED, null, requestId);
+            }
+            if (pending.size() >= options.maxPendingRequests()) {
+                throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.OVERLOADED, null, requestId);
+            }
+            pending.put(requestId, call);
         }
     }
 
