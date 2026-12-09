@@ -31,6 +31,7 @@ import com.dbeaver.messaging.requestreply.MessagingSubscription;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -43,6 +44,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Semaphore;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 public final class DDRemoteDamRequestReplyTransport implements MessagingRequestReplyTransport<Map<String, Object>>, AutoCloseable {
     private static final String MESSAGE_TYPE = "datadam.requestreply.v1";
@@ -68,6 +70,16 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     public interface Sender {
         @NotNull
         CompletionStage<Void> send(@NotNull DDRemoteDamMessage message);
+    }
+
+    @FunctionalInterface
+    public interface UploadSender {
+        @NotNull
+        CompletionStage<Void> send(
+            @NotNull Function<UUID, DDRemoteDamMessage> header,
+            @NotNull InputStream input,
+            @NotNull CompletionStage<Void> callDone
+        );
     }
 
     /** Registers topic listeners for a selected peer. */
@@ -189,7 +201,22 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     }
 
     @NotNull
+    public CompletionStage<Void> send(
+        @NotNull Function<UUID, MessagingRequestReplyMessage<Map<String, Object>>> header,
+        @NotNull InputStream input,
+        @NotNull CompletionStage<Void> callDone,
+        @NotNull UploadSender destination
+    ) {
+        return submit(() -> destination.send(id -> encode(header.apply(id)), input, callDone));
+    }
+
+    @NotNull
     private CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message, @NotNull Sender destination) {
+        return submit(() -> destination.send(encode(message)));
+    }
+
+    @NotNull
+    private CompletionStage<Void> submit(@NotNull Supplier<CompletionStage<Void>> send) {
         synchronized (lock) {
             if (registration == null || registration.closed) {
                 return CompletableFuture.failedFuture(new MessagingRequestReplyException(MessagingRequestReplyException.Reason.CLOSED));
@@ -203,17 +230,8 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             return CompletableFuture.failedFuture(new MessagingRequestReplyException(MessagingRequestReplyException.Reason.OVERLOADED));
         }
         try {
-            Map<String, Object> envelope = new LinkedHashMap<>();
-            envelope.put(FIELD_REQUEST_ID, message.requestId().toString());
-            envelope.put(FIELD_TYPE, message.type().name());
-            if (message.type() == MessagingRequestReplyMessage.Type.ERROR) {
-                envelope.put(FIELD_ERROR, Objects.requireNonNull(message.error()).name());
-            } else {
-                envelope.put(FIELD_DATA, message.payload());
-            }
-            String target = message.type() == MessagingRequestReplyMessage.Type.REQUEST ? topic : null;
             CompletableFuture<Void> result = new CompletableFuture<>();
-            Objects.requireNonNull(destination.send(new DDRemoteDamMessage(target, MESSAGE_TYPE, envelope))).whenComplete((ignored, error) -> {
+            Objects.requireNonNull(send.get()).whenComplete((ignored, error) -> {
                 sendBudget.release();
                 if (error == null) {
                     result.complete(null);
@@ -226,6 +244,20 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             sendBudget.release();
             return CompletableFuture.failedFuture(e);
         }
+    }
+
+    @NotNull
+    private DDRemoteDamMessage encode(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put(FIELD_REQUEST_ID, message.requestId().toString());
+        envelope.put(FIELD_TYPE, message.type().name());
+        if (message.type() == MessagingRequestReplyMessage.Type.ERROR) {
+            envelope.put(FIELD_ERROR, Objects.requireNonNull(message.error()).name());
+        } else {
+            envelope.put(FIELD_DATA, message.payload());
+        }
+        String target = message.type() == MessagingRequestReplyMessage.Type.REQUEST ? topic : null;
+        return new DDRemoteDamMessage(target, MESSAGE_TYPE, envelope);
     }
 
     @Override

@@ -64,7 +64,7 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
         @NotNull MessagingRpcTransport<P> transport,
         @NotNull MessagingRequestReplyOptions options
     ) {
-        return new MessagingRpcEndpoint(new State<>(transport, null, options, null));
+        return new MessagingRpcEndpoint(new State<>(transport, null, options, null, false));
     }
 
     @NotNull
@@ -73,7 +73,7 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
         @NotNull MessagingRpcCodec<P> defaultCodec,
         @NotNull MessagingRequestReplyOptions options
     ) {
-        return new MessagingRpcEndpoint(new State<>(transport, Objects.requireNonNull(defaultCodec), options, null));
+        return new MessagingRpcEndpoint(new State<>(transport, Objects.requireNonNull(defaultCodec), options, null, false));
     }
 
     @NotNull
@@ -83,7 +83,15 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
         @NotNull Function<P, InputStream> receiveInput
     ) {
         return new MessagingRpcEndpoint(new State<>(transport, Objects.requireNonNull(codec), MessagingRequestReplyOptions.DEFAULT,
-            Objects.requireNonNull(receiveInput)));
+            Objects.requireNonNull(receiveInput), false));
+    }
+
+    @NotNull
+    public static <P> MessagingRpcEndpoint openForStreamUploads(
+        @NotNull MessagingRpcTransport<P> transport, @NotNull MessagingRpcCodec<P> codec
+    ) {
+        return new MessagingRpcEndpoint(new State<>(transport, Objects.requireNonNull(codec), MessagingRequestReplyOptions.DEFAULT,
+            null, true));
     }
 
     @NotNull
@@ -147,6 +155,7 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
         private final MessagingRequestReplyOptions options;
         @Nullable
         private final Function<P, InputStream> receiveInput;
+        private final boolean sendInput;
         private final Map<String, Topic> topics = new HashMap<>();
         private boolean closed;
         private boolean closeComplete;
@@ -155,12 +164,14 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             @NotNull MessagingRpcTransport<P> transport,
             @Nullable MessagingRpcCodec<P> defaultCodec,
             @NotNull MessagingRequestReplyOptions options,
-            @Nullable Function<P, InputStream> receiveInput
+            @Nullable Function<P, InputStream> receiveInput,
+            boolean sendInput
         ) {
             this.transport = Objects.requireNonNull(transport);
             this.defaultCodec = defaultCodec;
             this.options = Objects.requireNonNull(options);
             this.receiveInput = receiveInput;
+            this.sendInput = sendInput;
         }
 
         @NotNull
@@ -244,14 +255,42 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             if (Thread.currentThread().isInterrupted()) {
                 throw new MessagingRpcException(MessagingRpcException.Reason.INTERRUPTED);
             }
+            int index = sendInput ? inputIndex(operation) : -1;
+            if (index < 0) {
+                return invoke(topic, operation, arguments, codec, timeout, null);
+            }
+            if (!(arguments[index] instanceof InputStream source)) {
+                throw new IllegalArgumentException("Expected an RPC input stream");
+            }
+            var callDone = new CompletableFuture<Void>();
+            try (source) {
+                try {
+                    return invoke(topic, operation, arguments, codec, timeout, new MessagingRpcMessage.Input(index, source, callDone));
+                } finally {
+                    callDone.complete(null);
+                }
+            } catch (IOException e) {
+                throw codecFailure(e);
+            }
+        }
+
+        @Nullable
+        private Object invoke(
+            @NotNull Topic topic,
+            @NotNull Method operation,
+            @NotNull Object[] arguments,
+            @NotNull MessagingRpcCodec<P> codec,
+            @NotNull Duration timeout,
+            @Nullable MessagingRpcMessage.Input input
+        ) {
             MessagingRpcMessage<P> request;
             try {
                 Type[] types = operation.getGenericParameterTypes();
                 List<P> encoded = new ArrayList<>(arguments.length);
                 for (int index = 0; index < arguments.length; index++) {
-                    encoded.add(codec.encode(arguments[index], types[index]));
+                    encoded.add(input != null && index == input.index() ? null : codec.encode(arguments[index], types[index]));
                 }
-                request = MessagingRpcMessage.request(MessagingRpcContract.operationId(operation), encoded);
+                request = MessagingRpcMessage.request(MessagingRpcContract.operationId(operation), encoded, input);
             } catch (Exception e) {
                 throw codecFailure(e);
             }
@@ -310,22 +349,13 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             if (receiver == null) {
                 return () -> invokeHandler(topic, registration, operation, request, null);
             }
-            Class<?>[] types = operation.getParameterTypes();
-            int inputIndex = -1;
-            for (int index = 0; index < types.length; index++) {
-                if (types[index] == InputStream.class) {
-                    if (inputIndex >= 0) {
-                        return () -> MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
-                    }
-                    inputIndex = index;
-                }
-            }
-            if (inputIndex < 0) {
-                return () -> invokeHandler(topic, registration, operation, request, null);
-            }
             InputStream input;
             try {
-                input = Objects.requireNonNull(receiver.apply(request.arguments().get(inputIndex)));
+                int index = inputIndex(operation);
+                if (index < 0) {
+                    return () -> invokeHandler(topic, registration, operation, request, null);
+                }
+                input = Objects.requireNonNull(receiver.apply(request.arguments().get(index)));
             } catch (RuntimeException e) {
                 return () -> MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
             }
@@ -341,6 +371,20 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
                     input.close();
                 }
             };
+        }
+
+        private static int inputIndex(@NotNull Method operation) {
+            int input = -1;
+            Class<?>[] types = operation.getParameterTypes();
+            for (int index = 0; index < types.length; index++) {
+                if (types[index] == InputStream.class) {
+                    if (input >= 0) {
+                        throw new IllegalArgumentException("Only one RPC input stream is supported");
+                    }
+                    input = index;
+                }
+            }
+            return input;
         }
 
         @Nullable

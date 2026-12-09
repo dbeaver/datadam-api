@@ -649,13 +649,19 @@ public class MessagingRpcEndpointTest extends MessagingRpcTestSupport {
                 for (Throwable error : List.of(expected, new CompletionException(new ExecutionException(expected)))) {
                     transport.sender = request -> CompletableFuture.failedFuture(error);
 
-                    assertSame(expected, failure(mapping.getValue(), () -> proxy.echo("asynchronous failure")).getCause());
+                    var actual = assertInstanceOf(MessagingRequestReplyException.class,
+                        failure(mapping.getValue(), () -> proxy.echo("asynchronous failure")).getCause());
+                    assertSame(expected, actual.getCause());
+                    assertEquals(transport.next().requestId(), actual.requestId());
                 }
                 transport.sender = request -> {
                     throw new CompletionException(expected);
                 };
-                assertSame(expected, failure(mapping.getValue(), () -> proxy.echo("synchronous failure")).getCause());
-                assertEquals(3, transport.sent.size());
+                var actual = assertInstanceOf(MessagingRequestReplyException.class,
+                    failure(mapping.getValue(), () -> proxy.echo("synchronous failure")).getCause());
+                assertSame(expected, actual.getCause());
+                assertEquals(transport.next().requestId(), actual.requestId());
+                assertTrue(transport.sent.isEmpty());
             }
         }
     }
