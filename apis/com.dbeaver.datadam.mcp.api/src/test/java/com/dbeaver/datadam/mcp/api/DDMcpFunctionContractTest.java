@@ -28,6 +28,7 @@ import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListDatasourcesResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListProjectsResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpProject;
+import com.dbeaver.datadam.mcp.api.model.DDMcpRequestContext;
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpFunctionService;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -42,6 +43,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 class DDMcpFunctionContractTest {
     @Test
@@ -110,6 +112,21 @@ class DDMcpFunctionContractTest {
         Assertions.assertNull(decoded.arguments().get("value"));
         Map<?, ?> nested = Assertions.assertInstanceOf(Map.class, decoded.arguments().get("nested"));
         Assertions.assertEquals(Arrays.asList(null, true, "text", new BigDecimal("9223372036854775808")), nested.get("items"));
+    }
+
+    @Test
+    void requestContextIsOptionalAndLegacyReadersIgnoreIt() {
+        var legacy = new LegacyCall("database_query", Map.of("query", "SELECT 1"));
+        var context = new DDMcpRequestContext("registered-client", UUID.randomUUID(), null);
+        var call = new DDMcpFunctionCall(legacy.functionId(), legacy.arguments(), context);
+        var payload = gson.toJsonTree(call);
+        Assertions.assertEquals(call, gson.fromJson(payload, DDMcpFunctionCall.class));
+        Assertions.assertEquals(legacy, gson.fromJson(payload, LegacyCall.class));
+        Assertions.assertEquals(new DDMcpFunctionCall(legacy.functionId(), legacy.arguments()),
+            gson.fromJson(gson.toJsonTree(legacy), DDMcpFunctionCall.class));
+    }
+
+    private record LegacyCall(String functionId, Map<String, Object> arguments) {
     }
 
     @Test
