@@ -45,6 +45,7 @@ public record DDRemoteDam(
     @Nullable String damDescription
 ) {
     public static final int MAX_DAM_NAME_LENGTH = 256;
+    public static final int MAX_DAM_DESCRIPTION_LENGTH = 1024;
     private static final Pattern NAME_EDGE_WHITESPACE = Pattern.compile("\\A[\\s\\p{Z}\\x{FEFF}]+|[\\s\\p{Z}\\x{FEFF}]+\\z");
 
     public DDRemoteDam {
