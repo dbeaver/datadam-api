@@ -41,7 +41,8 @@ public record DDRemoteDam(
     int sessionCount,
     @NotNull List<Application> applications,
     @NotNull List<String> remoteAddresses,
-    @Nullable String damName
+    @Nullable String damName,
+    @Nullable String damDescription
 ) {
     public static final int MAX_DAM_NAME_LENGTH = 256;
     private static final Pattern NAME_EDGE_WHITESPACE = Pattern.compile("\\A[\\s\\p{Z}\\x{FEFF}]+|[\\s\\p{Z}\\x{FEFF}]+\\z");
@@ -76,28 +77,6 @@ public record DDRemoteDam(
         if (damName != null) {
             damName = normalizeStoredName(damName);
         }
-    }
-
-    public DDRemoteDam(
-        @NotNull String damId,
-        @NotNull String appDeploymentId,
-        @NotNull String appInstanceId,
-        @NotNull String workspaceId,
-        @NotNull String product,
-        @NotNull String version,
-        @Nullable String remoteAddress,
-        boolean online,
-        @Nullable String damSessionId,
-        @NotNull Instant firstConnectedAt,
-        @NotNull Instant lastConnectedAt,
-        @Nullable Instant lastDisconnectedAt,
-        @Nullable String clientDamId,
-        int sessionCount,
-        @NotNull List<Application> applications,
-        @NotNull List<String> remoteAddresses
-    ) {
-        this(damId, appDeploymentId, appInstanceId, workspaceId, product, version, remoteAddress, online, damSessionId,
-            firstConnectedAt, lastConnectedAt, lastDisconnectedAt, clientDamId, sessionCount, applications, remoteAddresses, null);
     }
 
     @NotNull

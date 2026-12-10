@@ -70,14 +70,14 @@ class DDRemoteDamTest {
     }
 
     @Test
-    void retainsUnnamedDamsThroughBothConstructors() {
+    void retainsUnnamedDams() {
         DDRemoteDam legacy = new DDRemoteDam(
             "dam", "deployment", "instance", "workspace", "DBeaver", "26.3", null, false, null,
-            Instant.EPOCH, Instant.EPOCH, null, "client-dam", 0, List.of(), List.of()
+            Instant.EPOCH, Instant.EPOCH, null, "client-dam", 0, List.of(), List.of(), null, null
         );
 
         Assertions.assertNull(legacy.damName());
-        Assertions.assertEquals(legacy, dam(null));
+        Assertions.assertNull(legacy.damDescription());
     }
 
     @Test
@@ -85,7 +85,7 @@ class DDRemoteDamTest {
         for (boolean online : new boolean[] {true, false}) {
             Assertions.assertThrows(IllegalArgumentException.class, () -> new DDRemoteDam(
                 "dam", "deployment", "instance", "workspace", "DBeaver", "26.3", null, online, online ? null : "session",
-                Instant.EPOCH, Instant.EPOCH, null, "client-dam", online ? 1 : 0, List.of(), List.of()
+                Instant.EPOCH, Instant.EPOCH, null, "client-dam", online ? 1 : 0, List.of(), List.of(), null, null
             ));
         }
     }
@@ -94,7 +94,7 @@ class DDRemoteDamTest {
     private static DDRemoteDam dam(@Nullable String damName) {
         return new DDRemoteDam(
             "dam", "deployment", "instance", "workspace", "DBeaver", "26.3", null, false, null,
-            Instant.EPOCH, Instant.EPOCH, null, "client-dam", 0, List.of(), List.of(), damName
+            Instant.EPOCH, Instant.EPOCH, null, "client-dam", 0, List.of(), List.of(), damName, null
         );
     }
 }

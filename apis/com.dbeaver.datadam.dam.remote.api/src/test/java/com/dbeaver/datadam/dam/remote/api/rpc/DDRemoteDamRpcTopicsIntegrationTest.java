@@ -65,7 +65,7 @@ class DDRemoteDamRpcTopicsIntegrationTest {
         var codec = new DDRemoteDamGsonRpcCodec(new Gson());
         OffsetDateTime now = OffsetDateTime.parse("2026-01-01T10:00:00Z");
         var dam = new DDConnectedRemoteDam("dam", "deployment", "instance", "workspace", null, true, 1,
-            List.of(new DDConnectedRemoteDam.Application("Desktop", "1.0")), now, now, null, "client", List.of(), "Desktop");
+            List.of(new DDConnectedRemoteDam.Application("Desktop", "1.0")), now, now, null, "client", List.of(), "Desktop", null);
         Assertions.assertEquals(dam, codec.decode(codec.encode(dam, DDConnectedRemoteDam.class), DDConnectedRemoteDam.class));
         LocalDateTime revisionTime = LocalDateTime.parse("2026-01-01T10:00:00");
         Assertions.assertEquals(revisionTime,
