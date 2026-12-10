@@ -16,18 +16,12 @@
  */
 package com.dbeaver.datadam.mcp.api.model;
 
-import com.google.gson.JsonDeserializationContext;
-import com.google.gson.JsonDeserializer;
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
-import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import java.lang.reflect.Type;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -46,7 +40,6 @@ public final class DDMcpDatabaseAuthentication {
     private DDMcpDatabaseAuthentication() {
     }
 
-    @JsonAdapter(value = RequestDeserializer.class, nullSafe = false)
     public record Request(
         @SerializedName("functionId") @NotNull String functionId,
         @SerializedName("requestId") @NotNull UUID requestId,
@@ -74,38 +67,6 @@ public final class DDMcpDatabaseAuthentication {
         }
     }
 
-    // Gson's reflective record adapter includes constructor arguments in failure messages.
-    private static final class RequestDeserializer implements JsonDeserializer<Request> {
-        @Override
-        @NotNull
-        public Request deserialize(@NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context) {
-            if (!json.isJsonObject()) {
-                throw new JsonParseException("Expected a database authentication request object");
-            }
-            var fields = json.getAsJsonObject();
-            String text = readString(fields.get("requestId"), "requestId");
-            return new Request(
-                readString(fields.get("functionId"), "functionId"),
-                text == null ? null : requireRequestId(text),
-                readString(fields.get("username"), "username"),
-                readString(fields.get("password"), "password")
-            );
-        }
-
-    }
-
-    @Nullable
-    private static String readString(@Nullable JsonElement value, @NotNull String name) {
-        if (value == null || value.isJsonNull()) {
-            return null;
-        }
-        if (value instanceof JsonPrimitive primitive && primitive.isString()) {
-            return primitive.getAsString();
-        }
-        throw new JsonParseException("Expected a string for " + name);
-    }
-
-    @JsonAdapter(value = ResponseDeserializer.class, nullSafe = false)
     public record Response(
         @SerializedName(value = "status", alternate = "Status") @NotNull Status status,
         @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) @Nullable String connectionName
@@ -115,26 +76,7 @@ public final class DDMcpDatabaseAuthentication {
         }
     }
 
-    private static final class ResponseDeserializer implements JsonDeserializer<Response> {
-        private record Fields(
-            @SerializedName(value = "status", alternate = "Status") Status status,
-            @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) JsonElement connectionName
-        ) {
-        }
-
-        @Override
-        @NotNull
-        public Response deserialize(@NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context) {
-            if (!json.isJsonObject()) {
-                throw new JsonParseException("Expected a database authentication response object");
-            }
-            Fields fields = context.deserialize(json, Fields.class);
-            return new Response(fields.status(), readString(fields.connectionName(), "connectionName"));
-        }
-    }
-
     public record Challenge(
-        @JsonAdapter(RequestIdDeserializer.class)
         @SerializedName(CHALLENGE_ID_FIELD) @NotNull UUID databaseAuthenticationRequestId,
         @SerializedName(AUTHENTICATED_RESUME_FIELD) @Nullable Boolean authenticatedResume
     ) {
@@ -145,26 +87,6 @@ public final class DDMcpDatabaseAuthentication {
         public Challenge {
             Objects.requireNonNull(databaseAuthenticationRequestId, "databaseAuthenticationRequestId");
         }
-    }
-
-    private static final class RequestIdDeserializer implements JsonDeserializer<UUID> {
-        @Override
-        @NotNull
-        public UUID deserialize(@NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context) {
-            if (json instanceof JsonPrimitive primitive && primitive.isString()) {
-                return requireRequestId(primitive.getAsString());
-            }
-            throw new JsonParseException("Invalid database authentication requestId");
-        }
-    }
-
-    @NotNull
-    private static UUID requireRequestId(@NotNull String text) {
-        UUID id = parseRequestId(text);
-        if (id == null) {
-            throw new JsonParseException("Invalid database authentication requestId");
-        }
-        return id;
     }
 
     @Nullable
