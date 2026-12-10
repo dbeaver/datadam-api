@@ -34,6 +34,10 @@ public final class DDMcpDatabaseAuthentication {
     public static final String CLIENT_BINDING_FIELD = "clientBinding";
     public static final String REQUIRED_SESSION_FIELD = "requiredDatabaseSession";
 
+    public static final String NATIVE_AUTH_MODEL = "native";
+    public static final String NATIVE_USER_NAME = "userName";
+    public static final String NATIVE_USER_PASSWORD = "userPassword";
+
     private static final String CHALLENGE_ID_FIELD = "databaseAuthenticationRequestId";
     private static final String AUTHENTICATED_RESUME_FIELD = "authenticatedResume";
 
@@ -41,23 +45,30 @@ public final class DDMcpDatabaseAuthentication {
     }
 
     public record Request(
+        @SerializedName("authModel") @NotNull String authModel,
         @SerializedName("functionId") @NotNull String functionId,
         @SerializedName("requestId") @NotNull UUID requestId,
-        @SerializedName("username") @Nullable String username,
-        @SerializedName("password") @Nullable String password
+        @SerializedName("credentials") @NotNull Map<String, String> credentials
     ) {
         public Request {
             Objects.requireNonNull(functionId, "functionId");
             Objects.requireNonNull(requestId, "requestId");
-            if ((username == null) != (password == null)) {
-                throw new IllegalArgumentException("Username and password must be supplied together");
+            if (!NATIVE_AUTH_MODEL.equals(authModel)) {
+                throw new IllegalArgumentException("Unsupported database authentication model");
             }
             if (functionId.isBlank() || functionId.length() > 256) {
                 throw new IllegalArgumentException("Invalid database authentication function ID");
             }
-            if (username != null && (username.isBlank() || username.length() > 1024 || password.length() > 4096)) {
-                throw new IllegalArgumentException("Invalid database credentials");
+            Objects.requireNonNull(credentials, "credentials");
+            if (!credentials.isEmpty()) {
+                String username = credentials.get(NATIVE_USER_NAME);
+                String password = credentials.get(NATIVE_USER_PASSWORD);
+                if (credentials.size() != 2 || username == null || username.isBlank() || username.length() > 1024
+                    || password == null || password.length() > 4096) {
+                    throw new IllegalArgumentException("Invalid database credentials");
+                }
             }
+            credentials = Map.copyOf(credentials);
         }
 
         @Override

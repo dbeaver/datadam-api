@@ -17,6 +17,7 @@
 package com.dbeaver.datadam.mcp.api;
 
 import com.dbeaver.datadam.mcp.api.model.DDMcpDatabaseAuthentication;
+import com.dbeaver.datadam.mcp.api.model.DDMcpDatabaseAuthentication.Request;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionResult;
 import com.google.gson.FieldNamingPolicy;
 import com.google.gson.GsonBuilder;
@@ -36,35 +37,44 @@ class DDMcpDatabaseAuthenticationContractTest {
     void keepsCredentialWireNamesAndRedactsThePassword() {
         var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
         var id = UUID.randomUUID();
-        var request = new DDMcpDatabaseAuthentication.Request("query", id, "test-user", "fixture-password");
+        var request = new Request("native", "query", id, Map.of("userName", "test-user", "userPassword", "fixture-password"));
         var wire = gson.toJsonTree(request).getAsJsonObject();
+        Assertions.assertEquals("authModel", wire.keySet().iterator().next());
+        Assertions.assertEquals("native", wire.get("authModel").getAsString());
         Assertions.assertEquals("query", wire.get("functionId").getAsString());
+        Assertions.assertEquals("test-user", wire.getAsJsonObject("credentials").get("userName").getAsString());
+        Assertions.assertEquals("fixture-password", wire.getAsJsonObject("credentials").get("userPassword").getAsString());
+        Assertions.assertFalse(wire.has("username"));
+        Assertions.assertFalse(wire.has("password"));
         Assertions.assertEquals(id.toString(), wire.get("requestId").getAsString());
         Assertions.assertEquals(request, gson.fromJson(wire, DDMcpDatabaseAuthentication.Request.class));
         Assertions.assertFalse(request.toString().contains("fixture-password"));
 
-        var lookup = new DDMcpDatabaseAuthentication.Request("query", id, null, null);
+        var lookup = new Request("native", "query", id, Map.of());
         var json = gson.toJsonTree(lookup).getAsJsonObject();
-        Assertions.assertTrue(json.get("username").isJsonNull());
-        Assertions.assertTrue(json.get("password").isJsonNull());
+        Assertions.assertTrue(json.getAsJsonObject("credentials").isEmpty());
+        Assertions.assertEquals(lookup, gson.fromJson(json, Request.class));
     }
 
     @Test
     void validatesCredentialPairsAndLimits() {
         var id = UUID.randomUUID();
-        Assertions.assertNotNull(new DDMcpDatabaseAuthentication.Request("query", id, "user", ""));
+        Assertions.assertNotNull(new Request("native", "query", id, Map.of("userName", "user", "userPassword", "")));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new Request("other", "query", id, Map.of()));
         Assertions.assertThrows(IllegalArgumentException.class,
-            () -> new DDMcpDatabaseAuthentication.Request("query", id, "user", null));
+            () -> new Request("native", "query", id, Map.of("userName", "user", "userPassword", "", "other", "property")));
         Assertions.assertThrows(IllegalArgumentException.class,
-            () -> new DDMcpDatabaseAuthentication.Request("query", id, null, "password"));
+            () -> new Request("native", "query", id, Map.of("userName", "user")));
         Assertions.assertThrows(IllegalArgumentException.class,
-            () -> new DDMcpDatabaseAuthentication.Request(" ", id, "user", "password"));
+            () -> new Request("native", "query", id, Map.of("userPassword", "password")));
         Assertions.assertThrows(IllegalArgumentException.class,
-            () -> new DDMcpDatabaseAuthentication.Request("query", id, " ", "password"));
+            () -> new Request("native", " ", id, Map.of("userName", "user", "userPassword", "password")));
         Assertions.assertThrows(IllegalArgumentException.class,
-            () -> new DDMcpDatabaseAuthentication.Request("query", id, "x".repeat(1025), "password"));
+            () -> new Request("native", "query", id, Map.of("userName", " ", "userPassword", "password")));
         Assertions.assertThrows(IllegalArgumentException.class,
-            () -> new DDMcpDatabaseAuthentication.Request("query", id, "user", "x".repeat(4097)));
+            () -> new Request("native", "query", id, Map.of("userName", "x".repeat(1025), "userPassword", "password")));
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new Request("native", "query", id, Map.of("userName", "user", "userPassword", "x".repeat(4097))));
     }
 
     @Test
