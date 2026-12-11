@@ -1,0 +1,121 @@
+/*
+ * DBeaver - Universal Database Manager
+ * Copyright (C) 2010-2026 DBeaver Corp
+ *
+ * All Rights Reserved.
+ *
+ * NOTICE:  All information contained herein is, and remains
+ * the property of DBeaver Corp and its suppliers, if any.
+ * The intellectual and technical concepts contained
+ * herein are proprietary to DBeaver Corp and its suppliers
+ * and may be covered by U.S. and Foreign Patents,
+ * patents in process, and are protected by trade secret or copyright law.
+ * Dissemination of this information or reproduction of this material
+ * is strictly forbidden unless prior written permission is obtained
+ * from DBeaver Corp.
+ */
+package com.dbeaver.datadam.mcp.api;
+
+import com.dbeaver.datadam.mcp.api.model.DDMcpDatabaseAuthentication;
+import com.dbeaver.datadam.mcp.api.model.DDMcpDatabaseAuthentication.Request;
+import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionResult;
+import com.google.gson.FieldNamingPolicy;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+class DDMcpDatabaseAuthenticationContractTest {
+    private final GsonBuilder gsonBuilder = new GsonBuilder().serializeNulls();
+
+    @Test
+    void keepsCredentialWireNamesAndRedactsThePassword() {
+        var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
+        var id = UUID.randomUUID();
+        var request = new Request("native", "query", id, Map.of("userName", "test-user", "userPassword", "fixture-password"));
+        var wire = gson.toJsonTree(request).getAsJsonObject();
+        Assertions.assertEquals("authModel", wire.keySet().iterator().next());
+        Assertions.assertEquals("native", wire.get("authModel").getAsString());
+        Assertions.assertEquals("query", wire.get("functionId").getAsString());
+        Assertions.assertEquals("test-user", wire.getAsJsonObject("credentials").get("userName").getAsString());
+        Assertions.assertEquals("fixture-password", wire.getAsJsonObject("credentials").get("userPassword").getAsString());
+        Assertions.assertFalse(wire.has("username"));
+        Assertions.assertFalse(wire.has("password"));
+        Assertions.assertEquals(id.toString(), wire.get("requestId").getAsString());
+        Assertions.assertEquals(request, gson.fromJson(wire, DDMcpDatabaseAuthentication.Request.class));
+        Assertions.assertFalse(request.toString().contains("fixture-password"));
+
+        var lookup = new Request("native", "query", id, Map.of());
+        var json = gson.toJsonTree(lookup).getAsJsonObject();
+        Assertions.assertTrue(json.getAsJsonObject("credentials").isEmpty());
+        Assertions.assertEquals(lookup, gson.fromJson(json, Request.class));
+    }
+
+    @Test
+    void validatesCredentialPairsAndLimits() {
+        var id = UUID.randomUUID();
+        Assertions.assertNotNull(new Request("native", "query", id, Map.of("userName", "user", "userPassword", "")));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new Request("other", "query", id, Map.of()));
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new Request("native", "query", id, Map.of("userName", "user", "userPassword", "", "other", "property")));
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new Request("native", "query", id, Map.of("userName", "user")));
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new Request("native", "query", id, Map.of("userPassword", "password")));
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new Request("native", " ", id, Map.of("userName", "user", "userPassword", "password")));
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new Request("native", "query", id, Map.of("userName", " ", "userPassword", "password")));
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new Request("native", "query", id, Map.of("userName", "x".repeat(1025), "userPassword", "password")));
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new Request("native", "query", id, Map.of("userName", "user", "userPassword", "x".repeat(4097))));
+    }
+
+    @Test
+    void keepsResponseWireNamesAndAcceptsExistingAliases() {
+        var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.UPPER_CAMEL_CASE).create();
+        var response = new DDMcpDatabaseAuthentication.Response(DDMcpDatabaseAuthentication.Status.CONNECTED, "Warehouse");
+        var type = DDMcpDatabaseAuthentication.Response.class;
+        var wire = gson.toJsonTree(response).getAsJsonObject();
+        Assertions.assertEquals("CONNECTED", wire.get("status").getAsString());
+        Assertions.assertEquals("Warehouse", wire.get("connectionName").getAsString());
+        for (String json : List.of(
+            wire.toString(),
+            """
+            {"status":"CONNECTED","connection_name":"Warehouse"}
+            """,
+            """
+            {"Status":"CONNECTED","ConnectionName":"Warehouse"}
+            """
+        )) {
+            Assertions.assertEquals(response, gson.fromJson(json, type));
+        }
+        Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson("{}", type));
+        Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson("{\"status\":\"UNKNOWN\"}", type));
+    }
+
+    @Test
+    void readsChallengesFromTheFunctionResult() {
+        var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
+        var id = UUID.randomUUID();
+        var challenge = new DDMcpDatabaseAuthentication.Challenge(id, true);
+        var result = new DDMcpFunctionResult(challenge, true);
+        String json = gson.toJson(result);
+        JsonElement value = JsonParser.parseString(json).getAsJsonObject().get("value");
+        for (var candidate : List.of(result, gson.fromJson(json, DDMcpFunctionResult.class), new DDMcpFunctionResult(value, true),
+            new DDMcpFunctionResult(Map.of("databaseAuthenticationRequestId", id, "authenticatedResume", true), true))) {
+            Assertions.assertEquals(challenge, DDMcpDatabaseAuthentication.readChallenge(candidate));
+        }
+        Assertions.assertNull(DDMcpDatabaseAuthentication.readChallenge(new DDMcpFunctionResult(value, false)));
+        var malformed = new DDMcpFunctionResult(Map.of("databaseAuthenticationRequestId", "1-1-1-1-1"), true);
+        Assertions.assertNull(DDMcpDatabaseAuthentication.readChallenge(malformed));
+        var invalidFlag = new DDMcpFunctionResult(Map.of("databaseAuthenticationRequestId", id, "authenticatedResume", "true"), true);
+        Assertions.assertEquals(new DDMcpDatabaseAuthentication.Challenge(id), DDMcpDatabaseAuthentication.readChallenge(invalidFlag));
+    }
+}

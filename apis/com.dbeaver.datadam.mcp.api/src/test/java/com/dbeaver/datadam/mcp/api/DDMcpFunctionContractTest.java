@@ -29,10 +29,15 @@ import com.dbeaver.datadam.mcp.api.model.DDMcpListDatasourcesResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListProjectsResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpProject;
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpFunctionService;
+import com.google.gson.ExclusionStrategy;
+import com.google.gson.FieldAttributes;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.Strictness;
 import com.google.gson.ToNumberPolicy;
+import org.jkiss.code.NotNull;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -54,6 +59,40 @@ class DDMcpFunctionContractTest {
     }
 
     private final Gson gson = new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
+
+    @Test
+    void rawFunctionCallRejectsDuplicateArgumentKeys() {
+        var wire = """
+            {"functionId":"query","arguments":{"limit":10,"limit":20}}
+            """;
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+    }
+
+    @Test
+    void functionCallHonorsClassSpecificArgumentExclusion() {
+        var codec = gson.newBuilder().addSerializationExclusionStrategy(new ExclusionStrategy() {
+            @Override
+            public boolean shouldSkipField(@NotNull FieldAttributes field) {
+                return field.getDeclaringClass() == DDMcpFunctionCall.class && field.getName().equals("arguments");
+            }
+
+            @Override
+            public boolean shouldSkipClass(@NotNull Class<?> type) {
+                return false;
+            }
+        }).create();
+        var args = Map.<String, Object>of("secret", "private");
+        var expected = JsonParser.parseString("{\"functionId\":\"query\"}").getAsJsonObject();
+        Assertions.assertEquals(expected, JsonParser.parseString(codec.toJson(new DDMcpFunctionCall("query", args))));
+    }
+
+    @Test
+    void strictFunctionCallsPreserveLargeFiniteNumbers() {
+        var codec = gson.newBuilder().setStrictness(Strictness.STRICT).create();
+        var args = Map.<String, Object>of("amount", new BigDecimal("1E+400"));
+        var call = new DDMcpFunctionCall("query", args);
+        Assertions.assertEquals(call, codec.fromJson(codec.toJson(call), DDMcpFunctionCall.class));
+    }
 
     @Test
     void preservesTypedParametersAndOptionalDescription() {
