@@ -16,6 +16,7 @@
  */
 package com.dbeaver.datadam.api.base;
 
+import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.dbeaver.DBException;
 
@@ -28,7 +29,7 @@ public final class DDCommonUtils {
     }
 
     @Nullable
-    public static String normalizeDescription(@Nullable String value, int maxLength) throws DBException {
+    public static String normalizeDescription(@Nullable String value, int maxLength) throws DescriptionValidationException {
         if (value == null) {
             return null;
         }
@@ -39,14 +40,38 @@ public final class DDCommonUtils {
         }
         if (description.codePoints().allMatch(codePoint ->
             Character.isSpaceChar(codePoint) || Character.getType(codePoint) == Character.FORMAT)) {
-            throw new DBException("Description must contain visible text");
+            throw new DescriptionValidationException(DescriptionValidationReason.INVISIBLE_TEXT,
+                "Description must contain visible text");
         }
         if (description.codePoints().anyMatch(codePoint -> codePoint != '\n' && Character.isISOControl(codePoint))) {
-            throw new DBException("Description must not contain control characters");
+            throw new DescriptionValidationException(DescriptionValidationReason.CONTROL_CHARACTERS,
+                "Description must not contain control characters");
         }
         if (description.codePointCount(0, description.length()) > maxLength) {
-            throw new DBException("Description must not exceed " + maxLength + " Unicode code points");
+            throw new DescriptionValidationException(DescriptionValidationReason.TOO_LONG,
+                "Description must not exceed " + maxLength + " Unicode code points");
         }
         return description;
+    }
+
+    public enum DescriptionValidationReason {
+        INVISIBLE_TEXT,
+        CONTROL_CHARACTERS,
+        TOO_LONG
+    }
+
+    public static final class DescriptionValidationException extends DBException {
+        @NotNull
+        private final DescriptionValidationReason reason;
+
+        private DescriptionValidationException(@NotNull DescriptionValidationReason reason, @NotNull String message) {
+            super(message);
+            this.reason = reason;
+        }
+
+        @NotNull
+        public DescriptionValidationReason getReason() {
+            return reason;
+        }
     }
 }

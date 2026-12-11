@@ -37,8 +37,15 @@ class DDCommonUtilsTest {
 
     @Test
     void rejectsInvisibleTextAndControlCharacters() {
-        for (String value : List.of("\u200B", " \u00A0\u200B ", "First\0second", "First\tsecond")) {
-            Assertions.assertThrows(DBException.class, () -> DDCommonUtils.normalizeDescription(value, 1000));
+        for (String value : List.of("\u200B", " \u00A0\u200B ")) {
+            Assertions.assertEquals(DDCommonUtils.DescriptionValidationReason.INVISIBLE_TEXT,
+                Assertions.assertThrows(DDCommonUtils.DescriptionValidationException.class,
+                    () -> DDCommonUtils.normalizeDescription(value, 1000)).getReason());
+        }
+        for (String value : List.of("First\0second", "First\tsecond")) {
+            Assertions.assertEquals(DDCommonUtils.DescriptionValidationReason.CONTROL_CHARACTERS,
+                Assertions.assertThrows(DDCommonUtils.DescriptionValidationException.class,
+                    () -> DDCommonUtils.normalizeDescription(value, 1000)).getReason());
         }
     }
 
@@ -46,6 +53,8 @@ class DDCommonUtilsTest {
     void limitsUnicodeCodePointsAfterNormalization() throws DBException {
         String description = "\uD83D\uDE80".repeat(3);
         Assertions.assertEquals(description, DDCommonUtils.normalizeDescription(" " + description + " ", 3));
-        Assertions.assertThrows(DBException.class, () -> DDCommonUtils.normalizeDescription(description + "x", 3));
+        Assertions.assertEquals(DDCommonUtils.DescriptionValidationReason.TOO_LONG,
+            Assertions.assertThrows(DDCommonUtils.DescriptionValidationException.class,
+                () -> DDCommonUtils.normalizeDescription(description + "x", 3)).getReason());
     }
 }
