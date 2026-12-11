@@ -24,11 +24,6 @@ import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.UUID;
 
-/**
- * Wire format of byte streams. The receiver sends {@code PULL} for every chunk. The sender answers with one binary
- * message (16 bytes of the stream ID followed by up to 32 KiB of data), {@code END} or {@code ABORT}.
- * The receiver sends {@code ABORT} to give a stream up.
- */
 public final class DDRemoteDamStreamProtocol {
     public static final int MAX_CHUNK_BYTES = 32 * 1024;
     public static final int MAX_FRAME_BYTES = 2 * Long.BYTES + MAX_CHUNK_BYTES;
@@ -55,7 +50,6 @@ public final class DDRemoteDamStreamProtocol {
         return new DDRemoteDamMessage(null, TYPE_PREFIX + command.name().toLowerCase(), Map.of(FIELD_STREAM_ID, streamId.toString()));
     }
 
-    /** Returns null for a message that does not control a stream. */
     @Nullable
     public static Control decode(@NotNull DDRemoteDamMessage message) {
         if (message.topic() != null || !message.type().startsWith(TYPE_PREFIX)) {

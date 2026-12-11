@@ -258,7 +258,6 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             && response.requestId().equals(original.requestId());
     }
 
-    /** The body that carries a reply when the request and the reply share one HTTP exchange. */
     @NotNull
     public static Map<String, Object> body(@NotNull MessagingRequestReplyMessage<Map<String, Object>> reply) {
         return reply.type() == MessagingRequestReplyMessage.Type.ERROR
@@ -266,7 +265,6 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             : Collections.singletonMap(FIELD_DATA, reply.payload());
     }
 
-    /** Returns null for anything but a well-formed request/reply message. */
     @Nullable
     public static MessagingRequestReplyMessage<Map<String, Object>> decode(@NotNull DDRemoteDamMessage message) {
         if (!MESSAGE_TYPE.equals(message.type())) {
@@ -279,25 +277,34 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             if ((type == MessagingRequestReplyMessage.Type.REQUEST) != (message.topic() != null)) {
                 return null;
             }
-            Object data = envelope.get(FIELD_DATA);
-            MessagingRequestReplyMessage.Error error = null;
-            Map<String, Object> payload = null;
-            if (type == MessagingRequestReplyMessage.Type.ERROR) {
-                if (envelope.containsKey(FIELD_DATA)) {
-                    return null;
-                }
-                error = MessagingRequestReplyMessage.Error.valueOf(string(envelope, FIELD_ERROR));
-            } else {
-                if (envelope.containsKey(FIELD_ERROR) || !envelope.containsKey(FIELD_DATA) || data != null && !(data instanceof Map<?, ?>)
-                    || type == MessagingRequestReplyMessage.Type.REQUEST && data == null) {
-                    return null;
-                }
-                payload = data == null ? null : DDRemoteDamPayload.copyOf((Map<?, ?>) data);
+            if (type != MessagingRequestReplyMessage.Type.ERROR) {
+                return new MessagingRequestReplyMessage<>(requestId, type, payload(envelope, type), null);
             }
-            return new MessagingRequestReplyMessage<>(requestId, type, payload, error);
+            if (envelope.containsKey(FIELD_DATA)) {
+                return null;
+            }
+            var error = MessagingRequestReplyMessage.Error.valueOf(string(envelope, FIELD_ERROR));
+            return new MessagingRequestReplyMessage<>(requestId, type, null, error);
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    @Nullable
+    private static Map<String, Object> payload(
+        @NotNull Map<String, Object> envelope, @NotNull MessagingRequestReplyMessage.Type type
+    ) {
+        Object data = envelope.get(FIELD_DATA);
+        if (envelope.containsKey(FIELD_ERROR) || !envelope.containsKey(FIELD_DATA)) {
+            throw new IllegalArgumentException("Invalid request/reply field");
+        }
+        if (data == null && type != MessagingRequestReplyMessage.Type.REQUEST) {
+            return null;
+        }
+        if (data instanceof Map<?, ?> map) {
+            return DDRemoteDamPayload.copyOf(map);
+        }
+        throw new IllegalArgumentException("Invalid request/reply field");
     }
 
     @NotNull

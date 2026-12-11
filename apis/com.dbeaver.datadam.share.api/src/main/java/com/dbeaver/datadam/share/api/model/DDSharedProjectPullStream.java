@@ -21,7 +21,6 @@ import org.jkiss.code.NotNull;
 import java.io.InputStream;
 import java.util.List;
 
-/** The current project configuration: {@code ciphertext} carries the files one after another in the listed order. */
 public record DDSharedProjectPullStream(
     @NotNull DDSharedProjectRevision currentRevision,
     @NotNull List<DDSharedProjectUpload.FileMetadata> files,

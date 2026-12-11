@@ -269,15 +269,20 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             if (response.type() == MessagingRpcMessage.Type.ERROR) {
                 throw new MessagingRpcException(Objects.requireNonNull(response.error()), response.exception());
             }
+            return result(operation, response.payload(), codec);
+        }
+
+        @Nullable
+        private Object result(@NotNull Method operation, @Nullable P payload, @NotNull MessagingRpcCodec<P> codec) {
             if (operation.getReturnType() == void.class) {
-                if (response.payload() != null) {
+                if (payload != null) {
                     throw new MessagingRpcException(MessagingRpcException.Reason.INVALID_RESPONSE);
                 }
                 return null;
             }
             Object result;
             try {
-                result = codec.decode(response.payload(), operation.getGenericReturnType());
+                result = codec.decode(payload, operation.getGenericReturnType());
             } catch (Exception e) {
                 throw codecFailure(e);
             }

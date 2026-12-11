@@ -21,16 +21,13 @@ import org.jkiss.code.NotNull;
 import java.io.InputStream;
 import java.util.UUID;
 
-/** Byte streams of one message connection. An RPC argument or result declared as InputStream travels as a stream ID. */
+/** Byte streams carried over one message connection. */
 public interface DDRemoteDamStreams {
-    /** Offers a source to the peer and returns the ID to hand over. The source is closed once the peer is done with it. */
     @NotNull
     UUID publish(@NotNull InputStream source);
 
-    /** Reads the stream the peer has published under this ID. */
     @NotNull
     InputStream open(@NotNull UUID streamId);
 
-    /** Withdraws a published source: it is closed and the peer can read no more of it. */
     void discard(@NotNull UUID streamId);
 }

@@ -21,6 +21,7 @@ import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Ch
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Command;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Control;
 import org.jkiss.code.NotNull;
+import org.jkiss.utils.IOUtils;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -39,7 +40,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
-/** Streams of one connection: serves the published sources to the peer and reads the sources the peer publishes. */
 public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
     private static final Duration CLAIM_TIMEOUT = Duration.ofMinutes(5);
     private static final Duration CHUNK_TIMEOUT = Duration.ofMinutes(1);
@@ -64,7 +64,7 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
     @NotNull
     public UUID publish(@NotNull InputStream input) {
         if (sources.size() >= maxStreams) {
-            close(input);
+            IOUtils.close(input);
             throw new IllegalStateException("Too many active streams");
         }
         var id = UUID.randomUUID();
@@ -100,6 +100,7 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
                 drop(id);
                 deliver(id, CompletableFuture.failedFuture(new IOException("Stream was aborted by the peer")));
             }
+            default -> throw new IllegalStateException("Unknown stream command");
         }
     }
 
@@ -107,7 +108,6 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
         deliver(chunk.streamId(), CompletableFuture.completedFuture(chunk.data()));
     }
 
-    /** Closes the published sources and fails the pending reads once the connection is gone. */
     public void reset() {
         sources.keySet().forEach(this::drop);
         reads.values().forEach(replies -> fail(replies, "Connection is closed"));
@@ -165,21 +165,13 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
             return false;
         }
         source.claim().complete(null);
-        close(source.input());
+        IOUtils.close(source.input());
         return true;
     }
 
     @NotNull
     private CompletionStage<Void> send(@NotNull Command command, @NotNull UUID id) {
         return messages.apply(DDRemoteDamStreamProtocol.encode(command, id));
-    }
-
-    private static void close(@NotNull InputStream input) {
-        try {
-            input.close();
-        } catch (IOException ignored) {
-            // Nothing can be done with a source that is being discarded.
-        }
     }
 
     private record Source(@NotNull InputStream input, @NotNull CompletableFuture<Void> claim, @NotNull AtomicInteger pulls) {

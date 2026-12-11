@@ -80,7 +80,6 @@ public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> 
         this.streams = null;
     }
 
-    /** Passes arguments and results of type InputStream as IDs of streams of the same connection. */
     public DDRemoteDamGsonRpcCodec(@NotNull Gson gson, @NotNull DDRemoteDamStreams streams) {
         this.streams = streams;
         this.gson = configure(Objects.requireNonNull(gson).newBuilder()
