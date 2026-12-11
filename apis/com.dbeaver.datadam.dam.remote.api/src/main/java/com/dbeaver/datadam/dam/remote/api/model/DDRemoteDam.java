@@ -18,6 +18,7 @@ package com.dbeaver.datadam.dam.remote.api.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 
 import java.time.Instant;
 import java.util.List;
@@ -41,9 +42,11 @@ public record DDRemoteDam(
     int sessionCount,
     @NotNull List<Application> applications,
     @NotNull List<String> remoteAddresses,
-    @Nullable String damName
+    @Nullable String damName,
+    @Nullable String damDescription
 ) {
     public static final int MAX_DAM_NAME_LENGTH = 256;
+    public static final int MAX_DAM_DESCRIPTION_LENGTH = 1024;
     private static final Pattern NAME_EDGE_WHITESPACE = Pattern.compile("\\A[\\s\\p{Z}\\x{FEFF}]+|[\\s\\p{Z}\\x{FEFF}]+\\z");
 
     public DDRemoteDam {
@@ -78,28 +81,6 @@ public record DDRemoteDam(
         }
     }
 
-    public DDRemoteDam(
-        @NotNull String damId,
-        @NotNull String appDeploymentId,
-        @NotNull String appInstanceId,
-        @NotNull String workspaceId,
-        @NotNull String product,
-        @NotNull String version,
-        @Nullable String remoteAddress,
-        boolean online,
-        @Nullable String damSessionId,
-        @NotNull Instant firstConnectedAt,
-        @NotNull Instant lastConnectedAt,
-        @Nullable Instant lastDisconnectedAt,
-        @Nullable String clientDamId,
-        int sessionCount,
-        @NotNull List<Application> applications,
-        @NotNull List<String> remoteAddresses
-    ) {
-        this(damId, appDeploymentId, appInstanceId, workspaceId, product, version, remoteAddress, online, damSessionId,
-            firstConnectedAt, lastConnectedAt, lastDisconnectedAt, clientDamId, sessionCount, applications, remoteAddresses, null);
-    }
-
     @NotNull
     public static String normalizeName(@NotNull String damName) {
         String name = NAME_EDGE_WHITESPACE.matcher(Objects.requireNonNull(damName, "damName")).replaceAll("");
@@ -111,6 +92,22 @@ public record DDRemoteDam(
             throw new IllegalArgumentException("Dam name must not contain control characters");
         }
         return normalizeStoredName(name);
+    }
+
+    @Nullable
+    public static String normalizeDescription(@Nullable String damDescription) throws DBException {
+        if (damDescription == null) {
+            return null;
+        }
+        String description = NAME_EDGE_WHITESPACE.matcher(damDescription).replaceAll("").strip();
+        if (description.isEmpty()) {
+            return null;
+        }
+        if (description.codePointCount(0, description.length()) > MAX_DAM_DESCRIPTION_LENGTH) {
+            throw new DBException("Dam description must not exceed " + MAX_DAM_DESCRIPTION_LENGTH
+                + " Unicode code points");
+        }
+        return description;
     }
 
     @NotNull

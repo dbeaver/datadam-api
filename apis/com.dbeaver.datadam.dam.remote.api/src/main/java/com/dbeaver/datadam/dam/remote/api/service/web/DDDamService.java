@@ -33,6 +33,11 @@ public interface DDDamService extends DDRemoteService {
     DDConnectedRemoteDam renameDam(@NotNull String clientDamId, @NotNull String damName) throws DDRemoteDamException;
 
     @NotNull
+    DDConnectedRemoteDam updateDamDescription(
+        @NotNull String clientDamId, @NotNull String description
+    ) throws DDRemoteDamException;
+
+    @NotNull
     DDRemoteDamSettings setDamSetting(
         @NotNull String clientDamId, @NotNull String key, @NotNull String value
     ) throws DDRemoteDamException;
