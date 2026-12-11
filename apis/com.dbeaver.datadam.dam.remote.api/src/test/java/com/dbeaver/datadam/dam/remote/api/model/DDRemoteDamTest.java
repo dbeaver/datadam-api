@@ -18,6 +18,7 @@ package com.dbeaver.datadam.dam.remote.api.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -70,14 +71,29 @@ class DDRemoteDamTest {
     }
 
     @Test
-    void retainsUnnamedDamsThroughBothConstructors() {
+    void normalizesOptionalDescriptionsWithoutRestrictingContent() throws DBException {
+        Assertions.assertNull(DDRemoteDam.normalizeDescription(null));
+        Assertions.assertNull(DDRemoteDam.normalizeDescription(" \t\u00A0\r\n"));
+        Assertions.assertEquals("First\tline\r\nSecond\0", DDRemoteDam.normalizeDescription(" \u00A0First\tline\r\nSecond\0 \u2003"));
+        Assertions.assertEquals("\u200B", DDRemoteDam.normalizeDescription(" \u200B "));
+    }
+
+    @Test
+    void limitsDescriptionByUnicodeCodePointsAfterStripping() throws DBException {
+        String description = "\uD83D\uDE80".repeat(DDRemoteDam.MAX_DAM_DESCRIPTION_LENGTH);
+        Assertions.assertEquals(description, DDRemoteDam.normalizeDescription(" " + description + " "));
+        Assertions.assertThrows(DBException.class, () -> DDRemoteDam.normalizeDescription(description + "x"));
+    }
+
+    @Test
+    void retainsUnnamedDams() {
         DDRemoteDam legacy = new DDRemoteDam(
             "dam", "deployment", "instance", "workspace", "DBeaver", "26.3", null, false, null,
-            Instant.EPOCH, Instant.EPOCH, null, "client-dam", 0, List.of(), List.of()
+            Instant.EPOCH, Instant.EPOCH, null, "client-dam", 0, List.of(), List.of(), null, null
         );
 
         Assertions.assertNull(legacy.damName());
-        Assertions.assertEquals(legacy, dam(null));
+        Assertions.assertNull(legacy.damDescription());
     }
 
     @Test
@@ -85,7 +101,7 @@ class DDRemoteDamTest {
         for (boolean online : new boolean[] {true, false}) {
             Assertions.assertThrows(IllegalArgumentException.class, () -> new DDRemoteDam(
                 "dam", "deployment", "instance", "workspace", "DBeaver", "26.3", null, online, online ? null : "session",
-                Instant.EPOCH, Instant.EPOCH, null, "client-dam", online ? 1 : 0, List.of(), List.of()
+                Instant.EPOCH, Instant.EPOCH, null, "client-dam", online ? 1 : 0, List.of(), List.of(), null, null
             ));
         }
     }
@@ -94,7 +110,7 @@ class DDRemoteDamTest {
     private static DDRemoteDam dam(@Nullable String damName) {
         return new DDRemoteDam(
             "dam", "deployment", "instance", "workspace", "DBeaver", "26.3", null, false, null,
-            Instant.EPOCH, Instant.EPOCH, null, "client-dam", 0, List.of(), List.of(), damName
+            Instant.EPOCH, Instant.EPOCH, null, "client-dam", 0, List.of(), List.of(), damName, null
         );
     }
 }
