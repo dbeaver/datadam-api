@@ -138,7 +138,7 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
                     drop(id);
                     return;
                 }
-                frames.apply(DDRemoteDamStreamProtocol.encodeChunk(id, data));
+                frames.apply(DDRemoteDamStreamProtocol.encodeChunk(id, data)).toCompletableFuture().join();
             } while (source.pulls().decrementAndGet() > 0);
         } catch (IOException | RuntimeException e) {
             if (drop(id)) {
