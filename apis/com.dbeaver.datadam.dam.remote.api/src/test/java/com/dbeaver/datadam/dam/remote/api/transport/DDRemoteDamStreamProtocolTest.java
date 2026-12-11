@@ -17,115 +17,63 @@
 package com.dbeaver.datadam.dam.remote.api.transport;
 
 import com.dbeaver.datadam.dam.remote.api.DDRemoteDamProtocol;
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
+import com.dbeaver.datadam.dam.remote.api.rpc.DDRemoteDamGsonRpcCodec;
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Command;
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Control;
+import com.google.gson.Gson;
+import org.jkiss.code.NotNull;
+import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
-import java.math.BigDecimal;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.util.HexFormat;
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-
 class DDRemoteDamStreamProtocolTest {
-    private static final UUID TRANSFER = UUID.fromString("00112233-4455-6677-8899-aabbccddeeff");
-    private static final String TRANSFER_ID = "transferId";
-    private static final String LIMIT_OFFSET = "limitOffset";
-    private static final String RECEIVED_OFFSET = "receivedOffset";
-    private static final String CREDIT = "stream.credit";
+    private static final UUID STREAM_ID = UUID.randomUUID();
 
     @Test
-    void roundTripsStreamControlsAsTopiclessJsonMessages() {
-        var controls = List.of(
-            new DDRemoteDamStreamProtocol.Start(TRANSFER, null),
-            new DDRemoteDamStreamProtocol.Start(TRANSFER, 0L),
-            new DDRemoteDamStreamProtocol.Credit(TRANSFER, 96L, null),
-            new DDRemoteDamStreamProtocol.Credit(TRANSFER, null, 32L),
-            new DDRemoteDamStreamProtocol.Credit(TRANSFER, 128L, 64L),
-            new DDRemoteDamStreamProtocol.End(TRANSFER, 0),
-            new DDRemoteDamStreamProtocol.Error(TRANSFER),
-            new DDRemoteDamStreamProtocol.Cancel(TRANSFER)
-        );
-        for (var control : controls) {
-            String json = DDRemoteDamProtocol.encode(DDRemoteDamStreamProtocol.encodeControl(control));
-            DDRemoteDamMessage message = DDRemoteDamProtocol.decode(json);
-            assertNull(message.topic());
-            assertEquals(control, DDRemoteDamStreamProtocol.decodeControl(message));
-        }
-        assertNull(DDRemoteDamStreamProtocol.decodeControl(new DDRemoteDamMessage("projects", CREDIT, Map.of())));
-        assertNull(DDRemoteDamStreamProtocol.decodeControl(new DDRemoteDamMessage(null, "test.direct", Map.of())));
+    void roundTripsControlsAndChunks() {
+        var message = DDRemoteDamStreamProtocol.encode(Command.PULL, STREAM_ID);
+        var chunk = DDRemoteDamStreamProtocol.decodeChunk(DDRemoteDamStreamProtocol.encodeChunk(STREAM_ID, new byte[] {1, 2}));
+
+        Assertions.assertEquals(new Control(Command.PULL, STREAM_ID),
+            DDRemoteDamStreamProtocol.decode(DDRemoteDamProtocol.decode(DDRemoteDamProtocol.encode(message))));
+        Assertions.assertEquals(STREAM_ID, chunk.streamId());
+        Assertions.assertEquals(2, chunk.data().remaining());
     }
 
     @Test
-    void encodesAnAbsoluteLimitAndAcknowledgementIndependently() {
-        var grant = DDRemoteDamStreamProtocol.encodeControl(new DDRemoteDamStreamProtocol.Credit(TRANSFER, 96L, null));
-        var acknowledgement = DDRemoteDamStreamProtocol.encodeControl(new DDRemoteDamStreamProtocol.Credit(TRANSFER, null, 32L));
-        var both = DDRemoteDamStreamProtocol.encodeControl(new DDRemoteDamStreamProtocol.Credit(TRANSFER, 128L, 64L));
+    void passesInputStreamsThroughTheCodecAsStreamIds() throws Exception {
+        var source = new ByteArrayInputStream(new byte[0]);
+        var discarded = new ArrayList<UUID>();
+        var codec = new DDRemoteDamGsonRpcCodec(new Gson(), new DDRemoteDamStreams() {
+            @Override
+            @NotNull
+            public UUID publish(@NotNull InputStream published) {
+                return STREAM_ID;
+            }
 
-        assertEquals(CREDIT, both.type());
-        assertEquals(Set.of(TRANSFER_ID, LIMIT_OFFSET), grant.payload().keySet());
-        assertEquals(Set.of(TRANSFER_ID, RECEIVED_OFFSET), acknowledgement.payload().keySet());
-        assertEquals(Map.of(TRANSFER_ID, TRANSFER.toString(), LIMIT_OFFSET, BigDecimal.valueOf(128),
-            RECEIVED_OFFSET, BigDecimal.valueOf(64)), both.payload());
-    }
+            @Override
+            @NotNull
+            public InputStream open(@NotNull UUID streamId) {
+                Assertions.assertEquals(STREAM_ID, streamId);
+                return source;
+            }
 
-    @Test
-    void rejectsMalformedControlsAndInvalidBytePositions() {
-        for (var payload : List.<Map<String, Object>>of(
-            Map.of(TRANSFER_ID, TRANSFER.toString()),
-            Map.of(TRANSFER_ID, TRANSFER.toString(), LIMIT_OFFSET, -1),
-            Map.of(TRANSFER_ID, TRANSFER.toString(), LIMIT_OFFSET, "32"),
-            Map.of(TRANSFER_ID, TRANSFER.toString(), LIMIT_OFFSET, new BigDecimal("1.5")),
-            Map.of(TRANSFER_ID, TRANSFER.toString(), LIMIT_OFFSET, new BigDecimal("9223372036854775808")),
-            Map.of(TRANSFER_ID, TRANSFER.toString(), LIMIT_OFFSET, 16, RECEIVED_OFFSET, 32),
-            Map.of(TRANSFER_ID, "1-2-3-4-5", LIMIT_OFFSET, 32)
-        )) {
-            assertThrows(IllegalArgumentException.class,
-                () -> DDRemoteDamStreamProtocol.decodeControl(new DDRemoteDamMessage(null, CREDIT, payload)));
-        }
-    }
+            @Override
+            public void discard(@NotNull UUID streamId) {
+                discarded.add(streamId);
+            }
+        });
 
-    @Test
-    void preservesRawBytesAfterTheBigEndianHeader() {
-        long offset = 0x0102030405060708L;
-        byte[] data = HexFormat.of().parseHex("8000ff");
-        var input = ByteBuffer.allocate(data.length + 1).order(ByteOrder.LITTLE_ENDIAN).position(1);
-        input.put(data).flip().position(1);
+        Object encoded = codec.encode(new ByteArrayInputStream(new byte[] {1}), InputStream.class);
 
-        var frame = DDRemoteDamStreamProtocol.encodeChunk(TRANSFER, offset, input);
-        assertEquals(1, input.position());
-        assertEquals(ByteBuffer.wrap(HexFormat.of().parseHex("00112233445566778899aabbccddeeff01020304050607088000ff")), frame);
-
-        var decoded = DDRemoteDamStreamProtocol.decodeChunk(frame.order(ByteOrder.LITTLE_ENDIAN));
-        assertEquals(0, frame.position());
-        assertEquals(TRANSFER, decoded.transferId());
-        assertEquals(offset, decoded.offset());
-        frame.put(DDRemoteDamStreamProtocol.CHUNK_HEADER_BYTES, (byte) 0);
-        var received = new byte[data.length];
-        decoded.bytes().get(received);
-        assertArrayEquals(data, received);
-    }
-
-    @Test
-    void boundsChunkSizeAndRejectsOffsetsThatOverflow() {
-        int limit = DDRemoteDamStreamProtocol.MAX_CHUNK_BYTES;
-        int header = DDRemoteDamStreamProtocol.CHUNK_HEADER_BYTES;
-        long lastOffset = Long.MAX_VALUE - limit;
-        var frame = DDRemoteDamStreamProtocol.encodeChunk(TRANSFER, lastOffset, ByteBuffer.allocate(limit));
-        assertEquals(limit, DDRemoteDamStreamProtocol.decodeChunk(frame).bytes().remaining());
-
-        assertThrows(IllegalArgumentException.class,
-            () -> DDRemoteDamStreamProtocol.encodeChunk(TRANSFER, lastOffset + 1, ByteBuffer.allocate(limit)));
-        frame.putLong(header - Long.BYTES, -1);
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamStreamProtocol.decodeChunk(frame));
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamStreamProtocol.decodeChunk(ByteBuffer.allocate(header)));
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamStreamProtocol.decodeChunk(ByteBuffer.allocate(header + limit + 1)));
+        Assertions.assertEquals(STREAM_ID.toString(), encoded);
+        Assertions.assertSame(source, codec.decode(encoded, InputStream.class));
+        codec.release(encoded, InputStream.class);
+        Assertions.assertEquals(List.of(STREAM_ID), discarded);
     }
 }

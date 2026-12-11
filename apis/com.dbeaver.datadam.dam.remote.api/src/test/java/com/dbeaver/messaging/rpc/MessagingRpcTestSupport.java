@@ -142,6 +142,7 @@ class MessagingRpcTestSupport {
     static final class TestCodec implements MessagingRpcCodec<Object> {
         final List<CodecCall> encoded = new CopyOnWriteArrayList<>();
         final List<CodecCall> decoded = new CopyOnWriteArrayList<>();
+        final List<Object> released = new CopyOnWriteArrayList<>();
         volatile Conversion encoder = (value, type) -> value;
         volatile Conversion decoder = (value, type) -> value;
 
@@ -157,6 +158,11 @@ class MessagingRpcTestSupport {
         public Object decode(@Nullable Object payload, @NotNull Type type) throws Exception {
             decoded.add(new CodecCall(payload, type));
             return decoder.apply(payload, type);
+        }
+
+        @Override
+        public void release(@Nullable Object payload, @NotNull Type type) {
+            released.add(payload);
         }
     }
 

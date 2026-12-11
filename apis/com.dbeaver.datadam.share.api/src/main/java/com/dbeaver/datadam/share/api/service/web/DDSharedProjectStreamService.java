@@ -17,6 +17,7 @@
 package com.dbeaver.datadam.share.api.service.web;
 
 import com.dbeaver.datadam.share.api.exception.DDShareException;
+import com.dbeaver.datadam.share.api.model.DDSharedProjectPullStream;
 import com.dbeaver.datadam.share.api.model.DDSharedProjectRevision;
 import com.dbeaver.datadam.share.api.model.DDSharedProjectUpload;
 import org.jkiss.code.NotNull;
@@ -25,13 +26,11 @@ import java.io.InputStream;
 import java.util.UUID;
 
 public interface DDSharedProjectStreamService extends DDSharedProjectService {
-    int MAX_DOWNLOAD_HEADER_BYTES = 64 * 1024;
-
     @NotNull
     DDSharedProjectRevision pushProjectConfiguration(
         @NotNull UUID projectId, @NotNull DDSharedProjectUpload upload, @NotNull InputStream ciphertext
     ) throws DDShareException;
 
     @NotNull
-    InputStream pullProjectConfigurationStream(@NotNull UUID projectId) throws DDShareException;
+    DDSharedProjectPullStream pullProjectConfigurationStream(@NotNull UUID projectId) throws DDShareException;
 }

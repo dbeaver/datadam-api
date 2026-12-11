@@ -16,7 +16,6 @@
  */
 package com.dbeaver.messaging.rpc;
 
-import com.dbeaver.messaging.requestreply.MessagingRequestHandler;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyEndpoint;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyException;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyOptions;
@@ -24,8 +23,6 @@ import com.dbeaver.messaging.requestreply.MessagingSubscription;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -40,7 +37,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.function.Function;
 
 public final class MessagingRpcEndpoint implements AutoCloseable {
     private final State<?> state;
@@ -64,7 +60,7 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
         @NotNull MessagingRpcTransport<P> transport,
         @NotNull MessagingRequestReplyOptions options
     ) {
-        return new MessagingRpcEndpoint(new State<>(transport, null, options, null, false, null));
+        return new MessagingRpcEndpoint(new State<>(transport, null, options));
     }
 
     @NotNull
@@ -73,35 +69,7 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
         @NotNull MessagingRpcCodec<P> defaultCodec,
         @NotNull MessagingRequestReplyOptions options
     ) {
-        return new MessagingRpcEndpoint(new State<>(transport, Objects.requireNonNull(defaultCodec), options, null, false, null));
-    }
-
-    @NotNull
-    public static <P> MessagingRpcEndpoint openWithInputStream(
-        @NotNull MessagingRpcTransport<P> transport,
-        @NotNull MessagingRpcCodec<P> codec,
-        @NotNull Function<P, InputStream> receiveInput
-    ) {
-        return new MessagingRpcEndpoint(new State<>(transport, Objects.requireNonNull(codec), MessagingRequestReplyOptions.DEFAULT,
-            Objects.requireNonNull(receiveInput), false, null));
-    }
-
-    @NotNull
-    public static <P> MessagingRpcEndpoint openForStreamUploads(
-        @NotNull MessagingRpcTransport<P> transport, @NotNull MessagingRpcCodec<P> codec
-    ) {
-        return new MessagingRpcEndpoint(new State<>(transport, Objects.requireNonNull(codec), MessagingRequestReplyOptions.DEFAULT,
-            null, true, null));
-    }
-
-    @NotNull
-    public static <P> MessagingRpcEndpoint openForStreams(
-        @NotNull MessagingRpcTransport<P> transport,
-        @NotNull MessagingRpcCodec<P> codec,
-        @NotNull Function<P, InputStream> receiveResult
-    ) {
-        return new MessagingRpcEndpoint(new State<>(transport, Objects.requireNonNull(codec), MessagingRequestReplyOptions.DEFAULT,
-            null, true, Objects.requireNonNull(receiveResult)));
+        return new MessagingRpcEndpoint(new State<>(transport, Objects.requireNonNull(defaultCodec), options));
     }
 
     @NotNull
@@ -163,11 +131,6 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
         @Nullable
         private final MessagingRpcCodec<P> defaultCodec;
         private final MessagingRequestReplyOptions options;
-        @Nullable
-        private final Function<P, InputStream> receiveInput;
-        private final boolean sendInput;
-        @Nullable
-        private final Function<P, InputStream> receiveResult;
         private final Map<String, Topic> topics = new HashMap<>();
         private boolean closed;
         private boolean closeComplete;
@@ -175,17 +138,11 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
         private State(
             @NotNull MessagingRpcTransport<P> transport,
             @Nullable MessagingRpcCodec<P> defaultCodec,
-            @NotNull MessagingRequestReplyOptions options,
-            @Nullable Function<P, InputStream> receiveInput,
-            boolean sendInput,
-            @Nullable Function<P, InputStream> receiveResult
+            @NotNull MessagingRequestReplyOptions options
         ) {
             this.transport = Objects.requireNonNull(transport);
             this.defaultCodec = defaultCodec;
             this.options = Objects.requireNonNull(options);
-            this.receiveInput = receiveInput;
-            this.sendInput = sendInput;
-            this.receiveResult = receiveResult;
         }
 
         @NotNull
@@ -269,61 +226,38 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             if (Thread.currentThread().isInterrupted()) {
                 throw new MessagingRpcException(MessagingRpcException.Reason.INTERRUPTED);
             }
-            int index = sendInput ? inputIndex(operation) : -1;
-            if (index < 0) {
-                return invoke(topic, operation, arguments, codec, timeout, null);
-            }
-            if (!(arguments[index] instanceof InputStream source)) {
-                throw new IllegalArgumentException("Expected an RPC input stream");
-            }
-            var callDone = new CompletableFuture<Void>();
-            try (source) {
+            Type[] types = operation.getGenericParameterTypes();
+            List<P> encoded = new ArrayList<>(arguments.length);
+            try {
+                MessagingRpcMessage<P> request;
                 try {
-                    return invoke(topic, operation, arguments, codec, timeout, new MessagingRpcMessage.Input(index, source, callDone));
-                } finally {
-                    callDone.complete(null);
+                    for (int index = 0; index < arguments.length; index++) {
+                        encoded.add(codec.encode(arguments[index], types[index]));
+                    }
+                    request = MessagingRpcMessage.request(MessagingRpcContract.operationId(operation), encoded);
+                } catch (Exception e) {
+                    throw codecFailure(e);
                 }
-            } catch (IOException e) {
-                throw codecFailure(e);
+                return exchange(topic, operation, request, codec, timeout);
+            } finally {
+                for (int index = 0; index < encoded.size(); index++) {
+                    codec.release(encoded.get(index), types[index]);
+                }
             }
         }
 
         @Nullable
-        private Object invoke(
+        private Object exchange(
             @NotNull Topic topic,
             @NotNull Method operation,
-            @NotNull Object[] arguments,
+            @NotNull MessagingRpcMessage<P> request,
             @NotNull MessagingRpcCodec<P> codec,
-            @NotNull Duration timeout,
-            @Nullable MessagingRpcMessage.Input input
+            @NotNull Duration timeout
         ) {
-            MessagingRpcMessage<P> request;
-            try {
-                Type[] types = operation.getGenericParameterTypes();
-                List<P> encoded = new ArrayList<>(arguments.length);
-                for (int index = 0; index < arguments.length; index++) {
-                    encoded.add(input != null && index == input.index() ? null : codec.encode(arguments[index], types[index]));
-                }
-                request = MessagingRpcMessage.request(MessagingRpcContract.operationId(operation), encoded, input);
-            } catch (Exception e) {
-                throw codecFailure(e);
-            }
-            boolean streamingResult = operation.getReturnType() == InputStream.class;
             MessagingRpcMessage<P> response;
             try {
-                var requests = Objects.requireNonNull(topic.requests);
-                if (streamingResult) {
-                    if (receiveResult == null) {
-                        throw new MessagingRpcException(MessagingRpcException.Reason.INVALID_RESPONSE);
-                    }
-                    response = requests.request(request, timeout, this::prepareStreamResult);
-                } else {
-                    response = requests.request(request, timeout);
-                }
+                response = Objects.requireNonNull(topic.requests).request(request, timeout);
             } catch (MessagingRequestReplyException e) {
-                if (streamingResult && e.getCause() instanceof MessagingRpcException failure) {
-                    throw new MessagingRpcException(failure.reason(), e);
-                }
                 throw new MessagingRpcException(e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -334,12 +268,6 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             }
             if (response.type() == MessagingRpcMessage.Type.ERROR) {
                 throw new MessagingRpcException(Objects.requireNonNull(response.error()), response.exception());
-            }
-            if (streamingResult) {
-                if (response.streamResult() == null) {
-                    throw new MessagingRpcException(MessagingRpcException.Reason.INVALID_RESPONSE);
-                }
-                return response.streamResult();
             }
             if (operation.getReturnType() == void.class) {
                 if (response.payload() != null) {
@@ -360,109 +288,33 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
         }
 
         @NotNull
-        private MessagingRpcMessage<P> prepareStreamResult(@NotNull MessagingRpcMessage<P> response) {
-            if (response.type() != MessagingRpcMessage.Type.RESPONSE || response.payload() == null) {
-                return response;
-            }
-            try {
-                return MessagingRpcMessage.streamResult(Objects.requireNonNull(receiveResult).apply(response.payload()));
-            } catch (RuntimeException e) {
-                throw new MessagingRpcException(MessagingRpcException.Reason.INVALID_RESPONSE, e);
-            }
-        }
-
-        @NotNull
-        private MessagingRequestHandler.Prepared<MessagingRpcMessage<P>> prepare(
-            @NotNull Topic topic, @NotNull MessagingRpcMessage<P> request
-        ) {
+        private MessagingRpcMessage<P> dispatch(@NotNull Topic topic, @NotNull MessagingRpcMessage<P> request) {
             if (request.type() != MessagingRpcMessage.Type.REQUEST) {
-                return () -> MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
+                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
             }
-            var registration = registered(topic);
+            ServiceRegistration registration;
+            synchronized (lock) {
+                if (closed) {
+                    return MessagingRpcMessage.failure(MessagingRpcMessage.Error.UNKNOWN_SERVICE);
+                }
+                registration = topic.registration;
+            }
             if (registration == null) {
-                return () -> MessagingRpcMessage.failure(MessagingRpcMessage.Error.UNKNOWN_SERVICE);
+                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.UNKNOWN_SERVICE);
             }
-            var operation = registration.contract.operation(Objects.requireNonNull(request.operation()));
+            Method operation = registration.contract.operation(Objects.requireNonNull(request.operation()));
             if (operation == null) {
-                return () -> MessagingRpcMessage.failure(MessagingRpcMessage.Error.UNKNOWN_OPERATION);
+                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.UNKNOWN_OPERATION);
             }
             if (request.arguments().size() != operation.getParameterCount()) {
-                return () -> MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
-            }
-            var receiver = receiveInput;
-            if (receiver == null) {
-                return () -> invokeHandler(topic, registration, operation, request, null);
-            }
-            InputStream input;
-            try {
-                int index = inputIndex(operation);
-                if (index < 0) {
-                    return () -> invokeHandler(topic, registration, operation, request, null);
-                }
-                input = Objects.requireNonNull(receiver.apply(request.arguments().get(index)));
-            } catch (RuntimeException e) {
-                return () -> MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
-            }
-            return new MessagingRequestHandler.Prepared<>() {
-                @Override
-                @NotNull
-                public MessagingRpcMessage<P> handle() {
-                    return invokeHandler(topic, registration, operation, request, input);
-                }
-
-                @Override
-                public void close() throws IOException {
-                    input.close();
-                }
-            };
-        }
-
-        private static int inputIndex(@NotNull Method operation) {
-            int input = -1;
-            Class<?>[] types = operation.getParameterTypes();
-            for (int index = 0; index < types.length; index++) {
-                if (types[index] == InputStream.class) {
-                    if (input >= 0) {
-                        throw new IllegalArgumentException("Only one RPC input stream is supported");
-                    }
-                    input = index;
-                }
-            }
-            return input;
-        }
-
-        @Nullable
-        private ServiceRegistration registered(@NotNull Topic topic) {
-            synchronized (lock) {
-                return closed ? null : topic.registration;
-            }
-        }
-
-        @NotNull
-        private MessagingRpcMessage<P> dispatch(@NotNull Topic topic, @NotNull MessagingRpcMessage<P> request) throws Exception {
-            try (var prepared = prepare(topic, request)) {
-                return prepared.handle();
-            }
-        }
-
-        @NotNull
-        private MessagingRpcMessage<P> invokeHandler(
-            @NotNull Topic topic,
-            @NotNull ServiceRegistration registration,
-            @NotNull Method operation,
-            @NotNull MessagingRpcMessage<P> request,
-            @Nullable InputStream input
-        ) {
-            if (registered(topic) != registration) {
-                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.UNKNOWN_SERVICE);
+                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
             }
             Object[] arguments = new Object[operation.getParameterCount()];
             Type[] types = operation.getGenericParameterTypes();
             Class<?>[] parameterTypes = operation.getParameterTypes();
             try {
                 for (int index = 0; index < arguments.length; index++) {
-                    Object argument = input != null && parameterTypes[index] == InputStream.class
-                        ? input : registration.codec.decode(request.arguments().get(index), types[index]);
+                    Object argument = registration.codec.decode(request.arguments().get(index), types[index]);
                     if (!MessagingRpcContract.accepts(parameterTypes[index], argument)) {
                         return MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
                     }
@@ -482,24 +334,11 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             } catch (ReflectiveOperationException | RuntimeException e) {
                 return MessagingRpcMessage.failure(MessagingRpcMessage.Error.HANDLER_FAILED, MessagingRpcExceptionDetails.capture(e));
             }
-            return encodeResult(registration.codec, operation, result);
-        }
-
-        @NotNull
-        private MessagingRpcMessage<P> encodeResult(
-            @NotNull MessagingRpcCodec<P> codec,
-            @NotNull Method operation,
-            @Nullable Object result
-        ) {
             if (operation.getReturnType() == void.class) {
                 return MessagingRpcMessage.response(null);
             }
-            if (operation.getReturnType() == InputStream.class) {
-                return result instanceof InputStream stream
-                    ? MessagingRpcMessage.streamResult(stream) : MessagingRpcMessage.failure(MessagingRpcMessage.Error.CODEC_FAILED);
-            }
             try {
-                return MessagingRpcMessage.response(codec.encode(result, operation.getGenericReturnType()));
+                return MessagingRpcMessage.response(registration.codec.encode(result, operation.getGenericReturnType()));
             } catch (Exception e) {
                 restoreInterruption(e);
                 return MessagingRpcMessage.failure(MessagingRpcMessage.Error.CODEC_FAILED, MessagingRpcExceptionDetails.capture(e));
@@ -579,23 +418,7 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             MessagingRequestReplyEndpoint<MessagingRpcMessage<P>> requests = null;
             try {
                 requests = MessagingRequestReplyEndpoint.open(Objects.requireNonNull(transport.forTopic(topic.name)), options);
-                if (receiveInput == null) {
-                    requests.handle(request -> dispatch(topic, request));
-                } else {
-                    requests.handle(new MessagingRequestHandler<>() {
-                        @Override
-                        @NotNull
-                        public MessagingRpcMessage<P> handle(@NotNull MessagingRpcMessage<P> request) throws Exception {
-                            return dispatch(topic, request);
-                        }
-
-                        @Override
-                        @NotNull
-                        public Prepared<MessagingRpcMessage<P>> prepare(@NotNull MessagingRpcMessage<P> request) {
-                            return State.this.prepare(topic, request);
-                        }
-                    });
-                }
+                requests.handle(request -> dispatch(topic, request));
                 synchronized (lock) {
                     topic.requests = requests;
                     topic.opening = false;

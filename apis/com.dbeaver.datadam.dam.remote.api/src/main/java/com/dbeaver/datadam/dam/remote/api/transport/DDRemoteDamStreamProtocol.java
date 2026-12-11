@@ -20,206 +20,68 @@ import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import java.math.BigDecimal;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.UUID;
 
+/**
+ * Wire format of byte streams. The receiver sends {@code PULL} for every chunk. The sender answers with one binary
+ * message (16 bytes of the stream ID followed by up to 32 KiB of data), {@code END} or {@code ABORT}.
+ * The receiver sends {@code ABORT} to give a stream up.
+ */
 public final class DDRemoteDamStreamProtocol {
     public static final int MAX_CHUNK_BYTES = 32 * 1024;
-    public static final int CHUNK_HEADER_BYTES = 3 * Long.BYTES;
+    public static final int MAX_FRAME_BYTES = 2 * Long.BYTES + MAX_CHUNK_BYTES;
+    public static final int WINDOW = 8;
 
-    private static final int TRANSFER_ID_TEXT_LENGTH = 36;
+    private static final String TYPE_PREFIX = "stream.";
+    private static final String FIELD_STREAM_ID = "streamId";
 
-    private static final String START = "stream.start";
-    private static final String CREDIT = "stream.credit";
-    private static final String END = "stream.end";
-    private static final String ERROR = "stream.error";
-    private static final String CANCEL = "stream.cancel";
+    public enum Command {
+        PULL, END, ABORT
+    }
 
-    private static final String FIELD_TRANSFER_ID = "transferId";
-    private static final String FIELD_TOTAL_BYTES = "totalBytes";
-    private static final String FIELD_LIMIT_OFFSET = "limitOffset";
-    private static final String FIELD_RECEIVED_OFFSET = "receivedOffset";
-    private static final String FIELD_BYTES_SENT = "bytesSent";
+    public record Control(@NotNull Command command, @NotNull UUID streamId) {
+    }
+
+    public record Chunk(@NotNull UUID streamId, @NotNull ByteBuffer data) {
+    }
 
     private DDRemoteDamStreamProtocol() {
     }
 
-    public sealed interface Control permits Start, Credit, End, Error, Cancel {
-        @NotNull
-        UUID transferId();
-    }
-
-    public record Start(@NotNull UUID transferId, @Nullable Long totalBytes) implements Control {
-        public Start {
-            Objects.requireNonNull(transferId);
-            if (totalBytes != null) {
-                requireNonNegative(totalBytes, FIELD_TOTAL_BYTES);
-            }
-        }
-    }
-
-    public record Credit(@NotNull UUID transferId, @Nullable Long limitOffset, @Nullable Long receivedOffset) implements Control {
-        public Credit {
-            Objects.requireNonNull(transferId);
-            if (limitOffset == null && receivedOffset == null) {
-                throw new IllegalArgumentException("Expected a credit or an acknowledgement");
-            }
-            if (limitOffset != null) {
-                requireNonNegative(limitOffset, FIELD_LIMIT_OFFSET);
-            }
-            if (receivedOffset != null) {
-                requireNonNegative(receivedOffset, FIELD_RECEIVED_OFFSET);
-                if (limitOffset != null && receivedOffset > limitOffset) {
-                    throw new IllegalArgumentException("Acknowledgement exceeds the credit limit");
-                }
-            }
-        }
-    }
-
-    public record End(@NotNull UUID transferId, long bytesSent) implements Control {
-        public End {
-            Objects.requireNonNull(transferId);
-            requireNonNegative(bytesSent, FIELD_BYTES_SENT);
-        }
-    }
-
-    public record Error(@NotNull UUID transferId) implements Control {
-        public Error {
-            Objects.requireNonNull(transferId);
-        }
-    }
-
-    public record Cancel(@NotNull UUID transferId) implements Control {
-        public Cancel {
-            Objects.requireNonNull(transferId);
-        }
-    }
-
-    public record Chunk(@NotNull UUID transferId, long offset, @NotNull ByteBuffer bytes) {
-        public Chunk {
-            Objects.requireNonNull(transferId);
-            int size = bytes.remaining();
-            requireChunkRange(offset, size);
-            bytes = ByteBuffer.allocate(size).put(bytes.duplicate()).flip().asReadOnlyBuffer();
-        }
-
-        @Override
-        @NotNull
-        public ByteBuffer bytes() {
-            return bytes.asReadOnlyBuffer();
-        }
-    }
-
     @NotNull
-    public static DDRemoteDamMessage encodeControl(@NotNull Control control) {
-        Map<String, Object> payload = new LinkedHashMap<>();
-        payload.put(FIELD_TRANSFER_ID, control.transferId().toString());
-        String type = switch (control) {
-            case Start start -> {
-                putIfPresent(payload, FIELD_TOTAL_BYTES, start.totalBytes());
-                yield START;
-            }
-            case Credit credit -> {
-                putIfPresent(payload, FIELD_LIMIT_OFFSET, credit.limitOffset());
-                putIfPresent(payload, FIELD_RECEIVED_OFFSET, credit.receivedOffset());
-                yield CREDIT;
-            }
-            case End end -> {
-                payload.put(FIELD_BYTES_SENT, end.bytesSent());
-                yield END;
-            }
-            case Error ignored -> ERROR;
-            case Cancel ignored -> CANCEL;
-        };
-        return new DDRemoteDamMessage(null, type, payload);
+    public static DDRemoteDamMessage encode(@NotNull Command command, @NotNull UUID streamId) {
+        return new DDRemoteDamMessage(null, TYPE_PREFIX + command.name().toLowerCase(), Map.of(FIELD_STREAM_ID, streamId.toString()));
     }
 
+    /** Returns null for a message that does not control a stream. */
     @Nullable
-    public static Control decodeControl(@NotNull DDRemoteDamMessage message) {
-        if (message.topic() != null) {
+    public static Control decode(@NotNull DDRemoteDamMessage message) {
+        if (message.topic() != null || !message.type().startsWith(TYPE_PREFIX)) {
             return null;
         }
-        var payload = message.payload();
-        return switch (message.type()) {
-            case START -> new Start(transferId(payload), optionalNumber(payload, FIELD_TOTAL_BYTES));
-            case CREDIT -> new Credit(transferId(payload),
-                optionalNumber(payload, FIELD_LIMIT_OFFSET), optionalNumber(payload, FIELD_RECEIVED_OFFSET));
-            case END -> new End(transferId(payload), number(payload, FIELD_BYTES_SENT));
-            case ERROR -> new Error(transferId(payload));
-            case CANCEL -> new Cancel(transferId(payload));
-            default -> null;
-        };
+        return new Control(
+            Command.valueOf(message.type().substring(TYPE_PREFIX.length()).toUpperCase()),
+            UUID.fromString(String.valueOf(message.payload().get(FIELD_STREAM_ID))));
     }
 
     @NotNull
-    public static ByteBuffer encodeChunk(@NotNull UUID transferId, long offset, @NotNull ByteBuffer bytes) {
-        int size = bytes.remaining();
-        requireChunkRange(offset, size);
-        return ByteBuffer.allocate(CHUNK_HEADER_BYTES + size).order(ByteOrder.BIG_ENDIAN)
-            .putLong(transferId.getMostSignificantBits())
-            .putLong(transferId.getLeastSignificantBits())
-            .putLong(offset)
-            .put(bytes.duplicate())
+    public static ByteBuffer encodeChunk(@NotNull UUID streamId, @NotNull byte[] data) {
+        return ByteBuffer.allocate(2 * Long.BYTES + data.length)
+            .putLong(streamId.getMostSignificantBits())
+            .putLong(streamId.getLeastSignificantBits())
+            .put(data)
             .flip();
     }
 
     @NotNull
-    public static Chunk decodeChunk(@NotNull ByteBuffer message) {
-        if (message.remaining() <= CHUNK_HEADER_BYTES) {
-            throw new IllegalArgumentException("Expected a stream chunk header and data");
+    public static Chunk decodeChunk(@NotNull ByteBuffer frame) {
+        var data = frame.duplicate();
+        if (data.remaining() <= 2 * Long.BYTES) {
+            throw new IllegalArgumentException("Invalid stream frame");
         }
-        var frame = message.duplicate().order(ByteOrder.BIG_ENDIAN);
-        var transferId = new UUID(frame.getLong(), frame.getLong());
-        return new Chunk(transferId, frame.getLong(), frame);
-    }
-
-    private static void putIfPresent(@NotNull Map<String, Object> payload, @NotNull String field, @Nullable Long value) {
-        if (value != null) {
-            payload.put(field, value);
-        }
-    }
-
-    @NotNull
-    private static UUID transferId(@NotNull Map<String, Object> payload) {
-        if (payload.get(FIELD_TRANSFER_ID) instanceof String value && value.length() == TRANSFER_ID_TEXT_LENGTH) {
-            UUID id = UUID.fromString(value);
-            if (id.toString().equalsIgnoreCase(value)) {
-                return id;
-            }
-        }
-        throw new IllegalArgumentException("Invalid stream transfer ID");
-    }
-
-    @Nullable
-    private static Long optionalNumber(@NotNull Map<String, Object> payload, @NotNull String field) {
-        return payload.containsKey(field) ? number(payload, field) : null;
-    }
-
-    private static long number(@NotNull Map<String, Object> payload, @NotNull String field) {
-        if (payload.get(field) instanceof BigDecimal value) {
-            try {
-                return value.longValueExact();
-            } catch (ArithmeticException e) {
-                throw new IllegalArgumentException("Invalid stream field: " + field, e);
-            }
-        }
-        throw new IllegalArgumentException("Invalid stream field: " + field);
-    }
-
-    private static void requireNonNegative(long value, @NotNull String field) {
-        if (value < 0) {
-            throw new IllegalArgumentException("Negative stream field: " + field);
-        }
-    }
-
-    private static void requireChunkRange(long offset, int size) {
-        if (size <= 0 || size > MAX_CHUNK_BYTES || offset < 0 || offset > Long.MAX_VALUE - size) {
-            throw new IllegalArgumentException("Invalid stream chunk range");
-        }
+        var streamId = new UUID(data.getLong(), data.getLong());
+        return new Chunk(streamId, ByteBuffer.allocate(data.remaining()).put(data).flip());
     }
 }

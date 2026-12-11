@@ -108,6 +108,23 @@ public class MessagingRpcEndpointTest extends MessagingRpcTestSupport {
     }
 
     @Test
+    void releasesEncodedArgumentsOnceTheCallHasFailed() throws Exception {
+        var clientTransport = new MemoryTransport();
+        var serverTransport = new MemoryTransport();
+        var clientCodec = new TestCodec();
+        connect(clientTransport, serverTransport);
+        try (var client = MessagingRpcEndpoint.open(clientTransport, OPTIONS);
+             var server = MessagingRpcEndpoint.open(serverTransport, OPTIONS);
+             var service = server.register("echo", EchoService.class, value -> {
+                 throw new IllegalStateException("failed");
+             }, new TestCodec())) {
+            remoteFailure(MessagingRpcMessage.Error.HANDLER_FAILED,
+                () -> client.proxy("echo", EchoService.class, clientCodec).echo("value"));
+        }
+        assertEquals(List.of("value"), clientCodec.released);
+    }
+
+    @Test
     void passesDeclaredParameterizedTypesAndNullValuesThroughEveryCodecBoundary() throws Exception {
         var clientTransport = new MemoryTransport();
         var serverTransport = new MemoryTransport();

@@ -191,50 +191,29 @@ The mailbox holds 128 callbacks without an executor. Excess frames are dropped; 
 batch. Listener failure closes the receiving routes.
 The neutral endpoint owns no executor. Blocking handlers must stay off a serialized receiver needed for their replies.
 
-## Stream frames
+## Streams
 
-The stream format is part of protocol `v1`; there is no separate negotiation for streaming. The codec alone does
-not connect a stream to a channel. Each JSON control omits `topic` and includes `transferId` (a UUID) in `payload`.
+Binary data goes over the same connection as messages, so it does not have to be put into JSON. One side publishes a
+source with `DDRemoteDamStreams.publish`, gets a stream ID and sends it in a message. The peer reads the bytes with
+`DDRemoteDamStreams.open`. With `new DDRemoteDamGsonRpcCodec(gson, streams)`, an RPC argument, result or field declared
+as `InputStream` does this by itself. `DDRemoteDamStreamEndpoint` implements both sides: create one per connection, give
+it the decoded controls and chunks, and call `reset` when the connection is lost.
 
-| Type | Other payload fields |
-| --- | --- |
-| `stream.start` | Optional `totalBytes`; omit it if the source length is unknown. |
-| `stream.credit` | `limitOffset` and/or `receivedOffset`; at least one must be present. |
-| `stream.end` | `bytesSent`, including zero for an empty stream. |
-| `stream.error`, `stream.cancel` | None. |
+The bytes travel over the same connection, one chunk per request of the receiver. The receiver keeps eight requests
+ahead (`WINDOW`), so the speed does not depend on one round trip per chunk, and a stream of any size needs no more
+than eight chunks of memory. A published source that was never requested may be dropped after a while. The format is
+part of protocol `v1` and is encoded by `DDRemoteDamStreamProtocol`. Each JSON control omits `topic` and carries
+`streamId` (a UUID) in `payload`.
 
-The credit fields are exclusive byte positions measured from the start of the transfer. `limitOffset` permits bytes
-before that position to be sent. `receivedOffset` acknowledges bytes before that position at the immediate receiver,
-not at a destination beyond it. Both start at zero; omission means no update, not a reset. An acknowledgement alone
-does not grant more credit.
+| Type | Sent by | Meaning |
+| --- | --- | --- |
+| `stream.pull` | receiver | Send one more chunk. |
+| `stream.end` | sender | There is no more data. |
+| `stream.abort` | either | The stream is given up; the source is closed. |
 
-Each chunk is one binary WebSocket message: a 16-byte UUID (most significant bits first), an 8-byte nonnegative
-offset, then 1 to 32 KiB of raw data. The UUID and offset use big-endian byte order. The WebSocket message boundary
-delimits the data; there is no Base64 or chunk count. Transfer state, routing, and credit enforcement sit above the
-codec.
-
-`DDRemoteDamStreams` holds the stream state of one connection. It routes frames by active `transferId` and limits
-the number of incoming and outgoing transfers together. An incoming window is reserved against the connection's
-receive budget before credit is granted. The reservation is kept until the last buffered byte is read after `END`,
-or released immediately on failure, cancellation, or close. Frames that arrive after a transfer is removed
-cannot recreate it. A data chunk for a removed transfer is dropped without releasing more credit. Outgoing frame
-buffering remains the responsibility of the connection's writer.
-
-`Incoming.read()` does not wait for data: zero means no progress, and `-1` means a valid `stream.end` was received
-and the buffer is empty. A failed, cancelled, or prematurely closed transfer throws on read instead. Receiving a
-chunk advances the acknowledgement but not the limit. Reading from the buffer can return a larger limit to send back.
-
-Before reading a source, the caller checks `Outgoing.writableBytes()` for the maximum size of the next chunk.
-The caller uses one producer and sends its chunks in order. Credit and acknowledgement updates are independent
-and never move backwards. `Outgoing.end()` marks the end of the source; it neither waits for an acknowledgement
-nor confirms that the destination consumed the data. The stream state does not send messages or run an executor.
-
-To wait without polling, use `Incoming.whenReadable()` or `Outgoing.whenWritable()`. Readability means data or
-a valid end is available to read. Writability returns a snapshot of the byte allowance, or zero once no more
-bytes can be sent and only `end()` remains. An acknowledgement alone does not make a stream writable.
-Failure, cancellation, and disconnect fail pending readiness instead of reporting a normal end. One consumer
-or producer uses each handle; readiness does not reserve bytes. Continuations can run on the notifying thread
-outside the connection state lock. Schedule blocking work on the caller's I/O executor.
+A chunk is one binary WebSocket message: the 16-byte stream UUID (most significant bits first) followed by 1 to
+32 KiB of data. A stream passed as an RPC argument is closed when the call ends, and a chunk is awaited for a minute at most.
+Streams of a connection are dropped when it is lost.
 
 ## Typed RPC
 

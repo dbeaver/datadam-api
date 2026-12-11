@@ -18,8 +18,6 @@ package com.dbeaver.datadam.dam.remote.api.rpc;
 
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamPayload;
 import com.dbeaver.datadam.dam.remote.api.requestreply.DDRemoteDamRequestReplyTransport;
-import com.dbeaver.datadam.dam.remote.api.requestreply.DDRemoteDamRequestReplyTransport.StreamReplySender;
-import com.dbeaver.datadam.dam.remote.api.requestreply.DDRemoteDamRequestReplyTransport.UploadSender;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannel;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyException;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyMessage;
@@ -31,8 +29,6 @@ import com.dbeaver.messaging.rpc.MessagingRpcTransport;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -65,10 +61,6 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
     private final String topic;
     @Nullable
     private final Executor requestExecutor;
-    @Nullable
-    private final UploadSender uploadSender;
-    @Nullable
-    private final StreamReplySender streamReplySender;
 
     public DDRemoteDamRpcTransport(@NotNull MessagingRequestReplyTransport<Map<String, Object>> delegate) {
         this(delegate, null);
@@ -78,21 +70,17 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
         @NotNull MessagingRequestReplyTransport<Map<String, Object>> delegate,
         @Nullable Executor requestExecutor
     ) {
-        this(delegate, requestExecutor, "unspecified", null, null);
+        this(delegate, requestExecutor, "unspecified");
     }
 
     private DDRemoteDamRpcTransport(
         @NotNull MessagingRequestReplyTransport<Map<String, Object>> delegate,
         @Nullable Executor requestExecutor,
-        @NotNull String topic,
-        @Nullable UploadSender uploadSender,
-        @Nullable StreamReplySender streamReplySender
+        @NotNull String topic
     ) {
         this.delegate = Objects.requireNonNull(delegate);
         this.requestExecutor = requestExecutor;
         this.topic = topic;
-        this.uploadSender = uploadSender;
-        this.streamReplySender = streamReplySender;
     }
 
     @NotNull
@@ -103,7 +91,7 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
 
     @NotNull
     public static DDRemoteDamRpcTransport forChannel(@NotNull DDRemoteDamChannel channel, @NotNull String topic) {
-        return new DDRemoteDamRpcTransport(DDRemoteDamRequestReplyTransport.forChannel(channel, topic), null, topic, null, null);
+        return new DDRemoteDamRpcTransport(DDRemoteDamRequestReplyTransport.forChannel(channel, topic), null, topic);
     }
 
     @NotNull
@@ -113,29 +101,7 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
         @NotNull Executor requestExecutor
     ) {
         return new DDRemoteDamRpcTransport(DDRemoteDamRequestReplyTransport.forChannel(channel, topic),
-            Objects.requireNonNull(requestExecutor), topic, null, null);
-    }
-
-    @NotNull
-    public static DDRemoteDamRpcTransport forChannel(
-        @NotNull DDRemoteDamChannel channel,
-        @NotNull String topic,
-        @Nullable Executor requestExecutor,
-        @NotNull UploadSender uploadSender
-    ) {
-        return new DDRemoteDamRpcTransport(DDRemoteDamRequestReplyTransport.forChannel(channel, topic),
-            requestExecutor, topic, Objects.requireNonNull(uploadSender), null);
-    }
-
-    @NotNull
-    public static DDRemoteDamRpcTransport forChannelWithStreamReplies(
-        @NotNull DDRemoteDamChannel channel,
-        @NotNull String topic,
-        @NotNull Executor requestExecutor,
-        @NotNull StreamReplySender streamReplySender
-    ) {
-        return new DDRemoteDamRpcTransport(DDRemoteDamRequestReplyTransport.forChannel(channel, topic),
-            Objects.requireNonNull(requestExecutor), topic, null, Objects.requireNonNull(streamReplySender));
+            Objects.requireNonNull(requestExecutor), topic);
     }
 
     @Override
@@ -193,21 +159,7 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
     public CompletionStage<Void> sendRequest(
         @NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request, @NotNull Duration timeout
     ) {
-        var payload = request.payload();
-        if (payload == null || payload.input() == null) {
-            return send(request, frame -> delegate.sendRequest(frame, timeout));
-        }
-        var destination = uploadSender;
-        if (destination == null || !(delegate instanceof DDRemoteDamRequestReplyTransport channel)) {
-            return CompletableFuture.failedFuture(new IOException("This Remote Dam transport does not send streams"));
-        }
-        var input = payload.input();
-        return submit(request, () -> channel.send(transferId -> {
-            var arguments = new ArrayList<>(payload.arguments());
-            arguments.set(input.index(), transferId.toString());
-            var header = MessagingRpcMessage.request(Objects.requireNonNull(payload.operation()), arguments);
-            return encodeFrame(new MessagingRequestReplyMessage<>(request.requestId(), request.type(), header, request.error()));
-        }, input.source(), input.callDone(), destination));
+        return submit(request, () -> delegate.sendRequest(encodeFrame(request), timeout));
     }
 
     @NotNull
@@ -215,49 +167,7 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
         @NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> message,
         @NotNull ReplySender<Map<String, Object>> sender
     ) {
-        var payload = message.payload();
-        if (payload != null && payload.streamResult() != null) {
-            return sendStreamResult(message, sender, payload.streamResult());
-        }
         return submit(message, () -> sender.send(encodeFrame(message)));
-    }
-
-    @NotNull
-    private CompletionStage<Void> sendStreamResult(
-        @NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> message,
-        @NotNull ReplySender<Map<String, Object>> sender,
-        @NotNull InputStream source
-    ) {
-        try (source) {
-            if (streamReplySender == null || !(delegate instanceof DDRemoteDamRequestReplyTransport channel)) {
-                return submit(message, () -> sender.send(streamResultFrame(message,
-                    MessagingRpcMessage.failure(MessagingRpcMessage.Error.CODEC_FAILED))));
-            }
-            return submit(message, () -> channel.send(
-                id -> streamResultFrame(message, MessagingRpcMessage.response(id.toString())), source, streamReplySender));
-        } catch (IOException | RuntimeException e) {
-            return CompletableFuture.failedFuture(e);
-        }
-    }
-
-    @NotNull
-    private static MessagingRequestReplyMessage<Map<String, Object>> streamResultFrame(
-        @NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> message,
-        @NotNull MessagingRpcMessage<Object> result
-    ) {
-        return encodeFrame(new MessagingRequestReplyMessage<>(message.requestId(), message.type(), result, message.error()));
-    }
-
-    @Override
-    public void discardResponse(@NotNull MessagingRpcMessage<Object> response) {
-        var stream = response.streamResult();
-        if (stream != null) {
-            try {
-                stream.close();
-            } catch (IOException e) {
-                log.log(Level.FINE, "Undelivered RPC stream could not be closed service={0}", topic);
-            }
-        }
     }
 
     @NotNull
@@ -295,9 +205,6 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
         var payload = message.payload();
         if (payload != null) {
             requireType(message.type(), payload.type());
-            if (payload.input() != null || payload.streamResult() != null) {
-                throw new IllegalArgumentException("An RPC stream requires a stream transfer");
-            }
         }
         return new MessagingRequestReplyMessage<>(message.requestId(), message.type(),
             payload == null ? null : encode(payload), message.error());

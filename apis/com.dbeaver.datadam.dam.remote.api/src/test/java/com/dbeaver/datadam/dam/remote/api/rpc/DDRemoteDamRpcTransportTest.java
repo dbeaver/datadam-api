@@ -31,8 +31,6 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-import java.io.ByteArrayInputStream;
-import java.io.InputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.lang.reflect.Type;
@@ -53,81 +51,6 @@ class DDRemoteDamRpcTransportTest {
         DDRemoteDamSettings.EMPTY, UUID.fromString("11111111-1111-1111-1111-111111111111"));
     private static final MessagingRequestReplyOptions OPTIONS = new MessagingRequestReplyOptions(Duration.ofSeconds(2), 16, 8);
     private static final MessagingRpcCodec<Object> CODEC = new GsonCodec();
-
-    @Test
-    void preparesOnlyTheMatchedStreamResultBeforeDeliveryMovesToTheNextMessage() throws Exception {
-        var clientChannel = new FakeChannel();
-        var serverChannel = new FakeChannel();
-        clientChannel.forward = serverChannel::deliver;
-        serverChannel.forward = clientChannel::deliver;
-        UUID transferId = UUID.randomUUID();
-        var reservations = new AtomicInteger();
-        var sourceClosed = new AtomicBoolean();
-        var resultClosed = new AtomicBoolean();
-        var source = new ByteArrayInputStream(new byte[] {42}) {
-            @Override
-            public void close() {
-                sourceClosed.set(true);
-            }
-        };
-        var result = new ByteArrayInputStream(new byte[] {42}) {
-            @Override
-            public void close() {
-                resultClosed.set(true);
-            }
-        };
-        try (var client = MessagingRpcEndpoint.openForStreams(DDRemoteDamRpcTransport.forChannel(clientChannel), CODEC, value -> {
-                 Assertions.assertEquals(transferId.toString(), value);
-                 reservations.incrementAndGet();
-                 return result;
-             });
-             var server = MessagingRpcEndpoint.open(
-                 topic -> DDRemoteDamRpcTransport.forChannelWithStreamReplies(serverChannel, topic, Runnable::run, (header, stream) -> {
-                     Assertions.assertSame(source, stream);
-                     Assertions.assertFalse(sourceClosed.get());
-                     var reply = header.apply(transferId);
-                     Assertions.assertNull(reply.topic());
-                     serverChannel.send(reply).toCompletableFuture().join();
-                     Assertions.assertEquals(1, reservations.get());
-                     serverChannel.send(reply).toCompletableFuture().join();
-                     Assertions.assertEquals(1, reservations.get());
-                 }), CODEC);
-             var download = server.register(TOPIC, Download.class, () -> source);
-             var text = server.register("ordinary", Text.class, value -> transferId.toString())) {
-            try (InputStream stream = client.proxy(TOPIC, Download.class).read()) {
-                Assertions.assertTrue(sourceClosed.get());
-                Assertions.assertFalse(resultClosed.get());
-                Assertions.assertSame(result, stream);
-                Assertions.assertEquals(42, stream.read());
-                Assertions.assertEquals(transferId.toString(), client.proxy("ordinary", Text.class).apply("value"));
-                Assertions.assertEquals(1, reservations.get());
-            }
-            Assertions.assertTrue(resultClosed.get());
-        }
-    }
-
-    @Test
-    void closesAStreamResultWhenTheTransportCannotSendIt() {
-        var clientChannel = new FakeChannel();
-        var serverChannel = new FakeChannel();
-        clientChannel.forward = serverChannel::deliver;
-        serverChannel.forward = clientChannel::deliver;
-        var sourceClosed = new AtomicBoolean();
-        try (var client = MessagingRpcEndpoint.openForStreams(DDRemoteDamRpcTransport.forChannel(clientChannel), CODEC, value -> {
-                 throw new AssertionError("Unexpected stream result");
-             });
-             var server = MessagingRpcEndpoint.open(DDRemoteDamRpcTransport.forChannel(serverChannel), CODEC);
-             var download = server.register(TOPIC, Download.class, () -> new ByteArrayInputStream(new byte[0]) {
-                 @Override
-                 public void close() {
-                     sourceClosed.set(true);
-                 }
-             })) {
-            var error = Assertions.assertThrows(MessagingRpcException.class, () -> client.proxy(TOPIC, Download.class).read());
-            Assertions.assertEquals(MessagingRpcMessage.Error.CODEC_FAILED, error.remoteError());
-            Assertions.assertTrue(sourceClosed.get());
-        }
-    }
 
     @Test
     void delegatesRequestExecutionUnlessAnExplicitExecutorIsSupplied() {
@@ -1453,11 +1376,6 @@ class DDRemoteDamRpcTransportTest {
     public interface Text {
         @Nullable
         String apply(@Nullable String value);
-    }
-
-    public interface Download {
-        @NotNull
-        InputStream read();
     }
 
     /** Completes calls without an application result. */

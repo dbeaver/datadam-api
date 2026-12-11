@@ -31,10 +31,9 @@ import com.dbeaver.messaging.requestreply.MessagingSubscription;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,8 +43,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Semaphore;
 import java.util.function.Function;
-import java.util.function.Predicate;
-import java.util.function.Supplier;
 
 public final class DDRemoteDamRequestReplyTransport implements MessagingRequestReplyTransport<Map<String, Object>>, AutoCloseable {
     private static final String MESSAGE_TYPE = "datadam.requestreply.v1";
@@ -71,21 +68,6 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     public interface Sender {
         @NotNull
         CompletionStage<Void> send(@NotNull DDRemoteDamMessage message);
-    }
-
-    @FunctionalInterface
-    public interface UploadSender {
-        @NotNull
-        CompletionStage<Void> send(
-            @NotNull Function<UUID, DDRemoteDamMessage> header,
-            @NotNull InputStream input,
-            @NotNull CompletionStage<Void> callDone
-        );
-    }
-
-    @FunctionalInterface
-    public interface StreamReplySender {
-        void send(@NotNull Function<UUID, DDRemoteDamMessage> header, @NotNull InputStream source) throws IOException;
     }
 
     /** Registers topic listeners for a selected peer. */
@@ -207,38 +189,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     }
 
     @NotNull
-    public CompletionStage<Void> send(
-        @NotNull Function<UUID, MessagingRequestReplyMessage<Map<String, Object>>> header,
-        @NotNull InputStream input,
-        @NotNull CompletionStage<Void> callDone,
-        @NotNull UploadSender destination
-    ) {
-        return submit(() -> destination.send(id -> encode(header.apply(id)), input, callDone));
-    }
-
-    @NotNull
-    public CompletionStage<Void> send(
-        @NotNull Function<UUID, MessagingRequestReplyMessage<Map<String, Object>>> header,
-        @NotNull InputStream source,
-        @NotNull StreamReplySender destination
-    ) {
-        return submit(() -> {
-            try {
-                destination.send(id -> encode(header.apply(id)), source);
-                return CompletableFuture.completedFuture(null);
-            } catch (IOException e) {
-                return CompletableFuture.failedFuture(e);
-            }
-        });
-    }
-
-    @NotNull
     private CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message, @NotNull Sender destination) {
-        return submit(() -> destination.send(encode(message)));
-    }
-
-    @NotNull
-    private CompletionStage<Void> submit(@NotNull Supplier<CompletionStage<Void>> send) {
         synchronized (lock) {
             if (registration == null || registration.closed) {
                 return CompletableFuture.failedFuture(new MessagingRequestReplyException(MessagingRequestReplyException.Reason.CLOSED));
@@ -253,7 +204,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         }
         try {
             CompletableFuture<Void> result = new CompletableFuture<>();
-            Objects.requireNonNull(send.get()).whenComplete((ignored, error) -> {
+            Objects.requireNonNull(destination.send(encode(message))).whenComplete((ignored, error) -> {
                 sendBudget.release();
                 if (error == null) {
                     result.complete(null);
@@ -300,26 +251,24 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     }
 
     public static boolean matchesReply(@NotNull DDRemoteDamMessage request, @NotNull DDRemoteDamMessage reply) {
-        var matches = replyMatcher(request);
-        return matches != null && matches.test(reply);
-    }
-
-    @Nullable
-    public static Predicate<DDRemoteDamMessage> replyMatcher(@NotNull DDRemoteDamMessage request) {
         var original = decode(request);
-        if (original == null || original.type() != MessagingRequestReplyMessage.Type.REQUEST) {
-            return null;
-        }
-        UUID requestId = original.requestId();
-        return reply -> {
-            var response = decode(reply);
-            return response != null && response.type() != MessagingRequestReplyMessage.Type.REQUEST
-                && requestId.equals(response.requestId());
-        };
+        var response = decode(reply);
+        return original != null && original.type() == MessagingRequestReplyMessage.Type.REQUEST
+            && response != null && response.type() != MessagingRequestReplyMessage.Type.REQUEST
+            && response.requestId().equals(original.requestId());
     }
 
+    /** The body that carries a reply when the request and the reply share one HTTP exchange. */
+    @NotNull
+    public static Map<String, Object> body(@NotNull MessagingRequestReplyMessage<Map<String, Object>> reply) {
+        return reply.type() == MessagingRequestReplyMessage.Type.ERROR
+            ? Map.of(FIELD_ERROR, Objects.requireNonNull(reply.error()).name())
+            : Collections.singletonMap(FIELD_DATA, reply.payload());
+    }
+
+    /** Returns null for anything but a well-formed request/reply message. */
     @Nullable
-    private static MessagingRequestReplyMessage<Map<String, Object>> decode(@NotNull DDRemoteDamMessage message) {
+    public static MessagingRequestReplyMessage<Map<String, Object>> decode(@NotNull DDRemoteDamMessage message) {
         if (!MESSAGE_TYPE.equals(message.type())) {
             return null;
         }

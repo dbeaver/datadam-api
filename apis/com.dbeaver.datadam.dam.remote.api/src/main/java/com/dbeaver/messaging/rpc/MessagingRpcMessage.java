@@ -19,12 +19,10 @@ package com.dbeaver.messaging.rpc;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.CompletionStage;
 
 public record MessagingRpcMessage<P>(
     @NotNull Type type,
@@ -32,9 +30,7 @@ public record MessagingRpcMessage<P>(
     @NotNull List<P> arguments,
     @Nullable P payload,
     @Nullable Error error,
-    @Nullable MessagingRpcExceptionDetails exception,
-    @Nullable Input input,
-    @Nullable InputStream streamResult
+    @Nullable MessagingRpcExceptionDetails exception
 ) {
     public enum Type {
         REQUEST, RESPONSE, ERROR
@@ -44,33 +40,9 @@ public record MessagingRpcMessage<P>(
         UNKNOWN_SERVICE, UNKNOWN_OPERATION, INVALID_REQUEST, HANDLER_FAILED, CODEC_FAILED
     }
 
-    public record Input(int index, @NotNull InputStream source, @NotNull CompletionStage<Void> callDone) {
-    }
-
-    public MessagingRpcMessage(
-        @NotNull Type type, @Nullable String operation, @NotNull List<P> arguments, @Nullable P payload,
-        @Nullable Error error, @Nullable MessagingRpcExceptionDetails exception
-    ) {
-        this(type, operation, arguments, payload, error, exception, null, null);
-    }
-
-    public MessagingRpcMessage(
-        @NotNull Type type, @Nullable String operation, @NotNull List<P> arguments, @Nullable P payload,
-        @Nullable Error error, @Nullable MessagingRpcExceptionDetails exception, @Nullable Input input
-    ) {
-        this(type, operation, arguments, payload, error, exception, input, null);
-    }
-
     public MessagingRpcMessage {
         Objects.requireNonNull(type);
         arguments = Collections.unmodifiableList(new ArrayList<>(Objects.requireNonNull(arguments)));
-        if (input != null && (type != Type.REQUEST || input.index() < 0 || input.index() >= arguments.size()
-            || arguments.get(input.index()) != null)) {
-            throw new IllegalArgumentException("Invalid RPC input stream argument");
-        }
-        if (streamResult != null && (type != Type.RESPONSE || payload != null)) {
-            throw new IllegalArgumentException("Invalid RPC stream result");
-        }
         if (exception != null && type != Type.ERROR) {
             throw new IllegalArgumentException("RPC exception details require an error response");
         }
@@ -86,22 +58,12 @@ public record MessagingRpcMessage<P>(
 
     @NotNull
     public static <P> MessagingRpcMessage<P> request(@NotNull String operation, @NotNull List<P> arguments) {
-        return request(operation, arguments, null);
-    }
-
-    @NotNull
-    public static <P> MessagingRpcMessage<P> request(@NotNull String operation, @NotNull List<P> arguments, @Nullable Input input) {
-        return new MessagingRpcMessage<>(Type.REQUEST, operation, arguments, null, null, null, input);
+        return new MessagingRpcMessage<>(Type.REQUEST, operation, arguments, null, null, null);
     }
 
     @NotNull
     public static <P> MessagingRpcMessage<P> response(@Nullable P payload) {
         return new MessagingRpcMessage<>(Type.RESPONSE, null, List.of(), payload, null, null);
-    }
-
-    @NotNull
-    public static <P> MessagingRpcMessage<P> streamResult(@NotNull InputStream source) {
-        return new MessagingRpcMessage<>(Type.RESPONSE, null, List.of(), null, null, null, null, Objects.requireNonNull(source));
     }
 
     @NotNull
