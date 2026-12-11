@@ -18,6 +18,7 @@ package com.dbeaver.datadam.dam.remote.api.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 
 import java.time.Instant;
 import java.util.List;
@@ -91,6 +92,22 @@ public record DDRemoteDam(
             throw new IllegalArgumentException("Dam name must not contain control characters");
         }
         return normalizeStoredName(name);
+    }
+
+    @Nullable
+    public static String normalizeDescription(@Nullable String damDescription) throws DBException {
+        if (damDescription == null) {
+            return null;
+        }
+        String description = NAME_EDGE_WHITESPACE.matcher(damDescription).replaceAll("").strip();
+        if (description.isEmpty()) {
+            return null;
+        }
+        if (description.codePointCount(0, description.length()) > MAX_DAM_DESCRIPTION_LENGTH) {
+            throw new DBException("Dam description must not exceed " + MAX_DAM_DESCRIPTION_LENGTH
+                + " Unicode code points");
+        }
+        return description;
     }
 
     @NotNull

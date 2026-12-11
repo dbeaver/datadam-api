@@ -18,6 +18,7 @@ package com.dbeaver.datadam.dam.remote.api.model;
 
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
+import org.jkiss.dbeaver.DBException;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -67,6 +68,21 @@ class DDRemoteDamTest {
 
         Assertions.assertEquals(name, dam(" " + name + " ").damName());
         Assertions.assertThrows(IllegalArgumentException.class, () -> DDRemoteDam.normalizeName(name + "x"));
+    }
+
+    @Test
+    void normalizesOptionalDescriptionsWithoutRestrictingContent() throws DBException {
+        Assertions.assertNull(DDRemoteDam.normalizeDescription(null));
+        Assertions.assertNull(DDRemoteDam.normalizeDescription(" \t\u00A0\r\n"));
+        Assertions.assertEquals("First\tline\r\nSecond\0", DDRemoteDam.normalizeDescription(" \u00A0First\tline\r\nSecond\0 \u2003"));
+        Assertions.assertEquals("\u200B", DDRemoteDam.normalizeDescription(" \u200B "));
+    }
+
+    @Test
+    void limitsDescriptionByUnicodeCodePointsAfterStripping() throws DBException {
+        String description = "\uD83D\uDE80".repeat(DDRemoteDam.MAX_DAM_DESCRIPTION_LENGTH);
+        Assertions.assertEquals(description, DDRemoteDam.normalizeDescription(" " + description + " "));
+        Assertions.assertThrows(DBException.class, () -> DDRemoteDam.normalizeDescription(description + "x"));
     }
 
     @Test
