@@ -25,7 +25,8 @@ WebSockets, and `DDExceptionRemote`, their common checked exception extending `D
 Remote DAM, MCP function, and shared-project service contracts share these base types.
 
 The DataDam protocol version is the DBeaver release version (`major.minor.patch`), supplied by the
-`dbeaver-version` Maven property in `dbeaver-common`. `DDProtocolVersion.current()` reads that build value.
+`dbeaver-version` Maven property in `dbeaver-common`. `DDProtocolVersion.current()` reads that build value
+when available. Desktop uses its running product's unqualified version for IDE launches without filtered resources.
 Use `@ApiVersion(version = "...")` from `org.jkiss.api` on new Java service operations, and
 `@since(version: "...")` on new GraphQL operations. `26.3.1` is the baseline for contracts that existed when
 versioning was introduced.

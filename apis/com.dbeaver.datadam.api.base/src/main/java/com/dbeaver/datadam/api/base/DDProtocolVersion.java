@@ -17,6 +17,7 @@
 package com.dbeaver.datadam.api.base;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.jkiss.utils.DBeaverVersion;
 
 import java.math.BigInteger;
@@ -29,7 +30,8 @@ public final class DDProtocolVersion {
     private DDProtocolVersion() {
     }
 
-    @NotNull
+    /** The build's protocol version, or null when build resources have not been filtered. */
+    @Nullable
     public static String current() {
         return DBeaverVersion.CURRENT;
     }
