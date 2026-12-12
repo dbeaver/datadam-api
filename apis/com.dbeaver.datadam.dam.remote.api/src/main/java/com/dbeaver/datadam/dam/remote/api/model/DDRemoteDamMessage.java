@@ -21,7 +21,6 @@ import org.jkiss.code.Nullable;
 
 import java.util.Map;
 
-/** An application event with a deeply immutable JSON-compatible payload; numbers are exact decimals. */
 public record DDRemoteDamMessage(
     @Nullable String topic,
     @NotNull String type,
