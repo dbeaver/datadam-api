@@ -9,8 +9,13 @@ See [Messaging](MESSAGING.md) for the neutral request/reply and typed RPC contra
 
 ## Session identity and handshake
 
+On `/ws`, `hello` and `resume` carry the integer `protocolVersion: 1` (`DDRemoteDamProtocol.PROTOCOL_VERSION`)
+in their payload. The server confirms it in `ready`. A missing or incompatible version closes the upgraded socket
+with code `1002` (`PROTOCOL_ERROR`) before registration or resume. Desktop does not accept `ready` without the
+expected version. Application messages do not repeat the protocol version.
+
 `DDRemoteDamHandshakeRequest` holds `hello` metadata: `appDeploymentId`, `appInstanceId`, `workspaceId`,
-`clientDamId`, `product`, and `version`, in that constructor order. All six fields are mandatory.
+`clientDamId`, `product`, and the product `version`, in that constructor order. All six fields are mandatory.
 An optional seventh field, `suggestedName`, proposes an initial display name. The six-argument constructor and
 requests without this field remain supported; null means no suggestion and is omitted from encoded requests.
 When supplied, the name uses the same normalization and 256-Unicode-code-point limit as Account renames;
@@ -22,16 +27,16 @@ The desktop applies the settings snapshot before registering settings-dependent 
 `service.desktop.DDRemoteDamSettingsService` (`dbeaver.dam.settings`) for subsequent complete snapshots. A missing
 settings field from an older broker produces empty maps; MCP remains disabled until explicitly enabled for the DAM.
 Setting keys are declared in `DDRemoteDamSettingKeys`. Settings reads and writes use Account GraphQL.
-The WebSocket path is `/ws`. DBeaver sends `hello` to start a session, `resume` to reconnect to a session,
+DBeaver sends `hello` to start a session, `resume` to reconnect to a session,
 and `authenticate` to renew the access token on an open connection. The server replies to `hello` or `resume` with
-`ready`. Control messages have `type` and an object `payload`; application messages additionally have `topic` and
-may use any nonblank type, including the control type names.
+`ready`. Messages have `type` and an object `payload`. Topic messages also carry `topic` and may use any nonblank type,
+including the control type names. Direct application messages omit `topic` and cannot use a control type name.
 
 DBeaver includes the permanent `damSecret` in `hello` and reuses it for the same Dam in subsequent `hello` and `resume`
 requests. `DDRemoteDamSecret` represents 32 random bytes encoded as canonical unpadded URL-safe Base64.
 `encodeHandshakeRequest(metadata, damSecret)` adds the credential to `hello`, and `decodeRegistrationRequest` returns
-`DDRemoteDamRegistrationRequest.Hello` for that frame. The original encoder and registration decoder still support the
-legacy form without `damSecret`; `decodeHandshakeRequest` returns only metadata regardless of the credential field.
+`DDRemoteDamRegistrationRequest.Hello` for that frame. The metadata-only encoder and registration decoder still accept
+versioned frames without `damSecret`; `decodeHandshakeRequest` returns only metadata regardless of the credential field.
 The server requires the credential and uses the authenticated account and user to find the caller's Dam.
 An existing registration requires the same credential. `ready` never includes a secret.
 
@@ -68,10 +73,11 @@ session. Different application instances can have independent sessions for the s
 ### Reconnecting to a session
 
 After `hello`, `ready` contains a new `damSessionId`. After a connection loss, DBeaver opens a new authenticated
-WebSocket and sends `resume` (`DDRemoteDamRegistrationRequest.Resume`) with two required payload fields:
+WebSocket and sends `resume` (`DDRemoteDamRegistrationRequest.Resume`) with these required payload fields:
 
 | Field | Meaning |
 | --- | --- |
+| `protocolVersion` | Protocol version offered for the new connection. |
 | `damSessionId` | The ID returned in the initial `ready`. |
 | `damSecret` | The permanent credential sent in `hello`. |
 
@@ -154,7 +160,7 @@ or `CLOSED` state. Only `CONNECTED` carries `session()` information; `isReady()`
 subscription closes only that observer. Initial notification can be synchronous; later callbacks run on the notifying
 thread. Consumers derive connection transitions from these ordered state snapshots.
 
-`DDRemoteDamRequestReplyTransport` adapts a scoped channel to `MessagingRequestReplyEndpoint<JsonObject>`:
+`DDRemoteDamRequestReplyTransport` adapts a scoped channel to `MessagingRequestReplyEndpoint<Map<String, Object>>`:
 
 ```java
 var transport = DDRemoteDamRequestReplyTransport.forChannel(channel, "documents");
@@ -166,14 +172,13 @@ try (var requests = MessagingRequestReplyEndpoint.open(transport)) {
 Open a physical-channel endpoint after readiness. Opening while disconnected or closed fails without retaining
 subscriptions. Endpoints can stay installed across reconnects, but pending calls fail at disconnection and are not replayed.
 The peer installs `requests.handle(payload -> process(payload))`. Use distinct topics for independently handled services.
-Each endpoint installs its private reply route before accepting calls; replies return to the originating endpoint.
+Requests carry the handler topic. Replies return without a topic on the same connection; the request/reply layer
+matches them to pending calls by `requestId`.
 Null responses represent successful completion without a value. This lower layer exposes protocol error codes without
 application exception details; typed RPC adds its own diagnostics.
 
-The bridge message type remains `datadam.requestreply.v1`. Envelopes contain `requestId`, `replyTo`, `type`, and either
-`data` or `error`. `replyTo` is an endpoint UUID, not a network address. Private topics remain
-`datadam.reply.v1.<SHA-256(request-topic)>.<endpoint-UUID>` and fit metadata limits for maximum-length topics.
-Closing an endpoint removes both receiving routes and owned work without closing a shared channel.
+The bridge message type remains `datadam.requestreply.v1`. Its payload contains `requestId`, `type`, and either `data`
+or `error`. Closing an endpoint removes its topic and direct subscriptions without closing a shared channel.
 
 `request` blocks a worker or virtual thread. Ordinary sends confirm transport sending, not peer receipt or business
 completion. Physical channels notify disconnection and fail pending calls.
@@ -185,6 +190,30 @@ boundary before its first message. Delayed observers read current status rather 
 The mailbox holds 128 callbacks without an executor. Excess frames are dropped; disconnection takes priority over a full
 batch. Listener failure closes the receiving routes.
 The neutral endpoint owns no executor. Blocking handlers must stay off a serialized receiver needed for their replies.
+
+## Streams
+
+Binary data goes over the same connection as messages, so it does not have to be put into JSON. One side publishes a
+source with `DDRemoteDamStreams.publish`, gets a stream ID and sends it in a message. The peer reads the bytes with
+`DDRemoteDamStreams.open`. With `new DDRemoteDamGsonRpcCodec(gson, streams)`, an RPC argument, result or field declared
+as `InputStream` does this by itself. `DDRemoteDamStreamEndpoint` implements both sides: create one per connection, give
+it the decoded controls and chunks, and call `reset` when the connection is lost.
+
+The bytes travel over the same connection, one chunk per request of the receiver. The receiver keeps eight requests
+ahead (`WINDOW`), so the speed does not depend on one round trip per chunk, and a stream of any size needs no more
+than eight chunks of memory. A published source that was never requested may be dropped after a while. The format is
+part of protocol `v1` and is encoded by `DDRemoteDamStreamProtocol`. Each JSON control omits `topic` and carries
+`streamId` (a UUID) in `payload`.
+
+| Type | Sent by | Meaning |
+| --- | --- | --- |
+| `stream.pull` | receiver | Send one more chunk. |
+| `stream.end` | sender | There is no more data. |
+| `stream.abort` | either | The stream is given up; the source is closed. |
+
+A chunk is one binary WebSocket message: the 16-byte stream UUID (most significant bits first) followed by 1 to
+32 KiB of data. A stream passed as an RPC argument is closed when the call ends, and a chunk is awaited for a minute at most.
+Streams of a connection are dropped when it is lost.
 
 ## Typed RPC
 

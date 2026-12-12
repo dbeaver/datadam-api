@@ -21,14 +21,15 @@ import org.jkiss.code.Nullable;
 
 import java.util.Map;
 
-/** An application event with a deeply immutable JSON-compatible payload; numbers are exact decimals. */
 public record DDRemoteDamMessage(
-    @NotNull String topic,
+    @Nullable String topic,
     @NotNull String type,
     @NotNull Map<String, Object> payload
 ) implements DDRemoteDamSessionRequest {
     public DDRemoteDamMessage {
-        requireText(topic, "topic");
+        if (topic != null) {
+            requireText(topic, "topic");
+        }
         requireText(type, "type");
         payload = DDRemoteDamPayload.copyOf(payload);
     }

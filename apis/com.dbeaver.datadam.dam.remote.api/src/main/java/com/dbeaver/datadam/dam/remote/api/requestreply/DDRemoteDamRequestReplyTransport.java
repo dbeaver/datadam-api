@@ -31,12 +31,9 @@ import com.dbeaver.messaging.requestreply.MessagingSubscription;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.HexFormat;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,11 +42,11 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Semaphore;
+import java.util.function.Function;
 
 public final class DDRemoteDamRequestReplyTransport implements MessagingRequestReplyTransport<Map<String, Object>>, AutoCloseable {
     private static final String MESSAGE_TYPE = "datadam.requestreply.v1";
     private static final String FIELD_REQUEST_ID = "requestId";
-    private static final String FIELD_REPLY_TO = "replyTo";
     private static final String FIELD_TYPE = "type";
     private static final String FIELD_ERROR = "error";
     private static final String FIELD_DATA = "data";
@@ -58,7 +55,6 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     private final Object lock = new Object();
     private final Semaphore sendBudget = new Semaphore(MAX_PENDING_SENDS);
     private final String topic;
-    private final String replyPrefix;
     private final Sender sender;
     private final TopicSubscriber subscriber;
     @Nullable
@@ -81,10 +77,6 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         DDRemoteDamSubscription subscribe(@NotNull String topic, @NotNull DDRemoteDamMessageListener listener) throws DDRemoteDamException;
     }
 
-    public DDRemoteDamRequestReplyTransport(@NotNull String topic, @NotNull Sender sender, @NotNull TopicSubscriber subscriber) {
-        this(topic, sender, subscriber, null);
-    }
-
     private DDRemoteDamRequestReplyTransport(
         @NotNull String topic,
         @NotNull Sender sender,
@@ -95,7 +87,6 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             throw new IllegalArgumentException("Expected a nonblank request/reply topic of at most 256 characters");
         }
         this.topic = topic;
-        this.replyPrefix = replyPrefix(topic);
         this.sender = Objects.requireNonNull(sender);
         this.subscriber = Objects.requireNonNull(subscriber);
         this.channel = channel;
@@ -107,9 +98,16 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         return new DDRemoteDamRequestReplyTransport(topic, channel::send, channel::subscribe, channel);
     }
 
+    @NotNull
+    public static DDRemoteDamRequestReplyTransport forExchange(
+        @NotNull String topic, @NotNull Sender sender, @NotNull TopicSubscriber subscriber
+    ) {
+        return new DDRemoteDamRequestReplyTransport(topic, sender, subscriber, null);
+    }
+
     @Override
     @NotNull
-    public MessagingSubscription subscribe(@NotNull UUID endpointId, @NotNull Listener<Map<String, Object>> listener)
+    public MessagingSubscription subscribe(@NotNull Listener<Map<String, Object>> listener)
             throws MessagingRequestReplyException {
         Registration opened;
         synchronized (lock) {
@@ -117,7 +115,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                 throw new IllegalStateException("A request/reply adapter supports only one endpoint and cannot be reopened");
             }
             claimed = true;
-            opened = new Registration(Objects.requireNonNull(endpointId), Objects.requireNonNull(listener));
+            opened = new Registration(Objects.requireNonNull(listener));
             registration = opened;
         }
         try {
@@ -125,9 +123,9 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                 opened.state(channel.getStatus());
                 opened.requireReady();
                 opened.add(channel.observeState(opened::state));
+                opened.add(channel.subscribeDirect((session, message) -> opened.receive(session, message, null, sender)));
             }
-            opened.add(subscriber.subscribe(opened.replyTopic, (session, message) -> opened.receive(session, message, false)));
-            opened.add(subscriber.subscribe(topic, (session, message) -> opened.receive(session, message, true)));
+            opened.add(subscriber.subscribe(topic, opened.requestListener()));
             if (channel != null) {
                 opened.state(channel.getStatus());
             }
@@ -152,6 +150,46 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     @Override
     @NotNull
     public CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
+        return send(message, sender);
+    }
+
+    @NotNull
+    public CompletionStage<Void> exchange(
+        @NotNull MessagingRequestReplyMessage<Map<String, Object>> request,
+        @NotNull Function<DDRemoteDamMessage, CompletionStage<Map<String, Object>>> exchange
+    ) {
+        if (request.type() != MessagingRequestReplyMessage.Type.REQUEST) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("Expected a request"));
+        }
+        UUID requestId = request.requestId();
+        return send(request, message -> exchange.apply(message).thenAccept(body -> deliverResult(requestId, body)));
+    }
+
+    private void deliverResult(@NotNull UUID requestId, @NotNull Map<String, Object> body) {
+        if (body.size() != 1) {
+            throw new IllegalArgumentException("Expected a request result or error");
+        }
+        Object data = body.get(FIELD_DATA);
+        MessagingRequestReplyMessage<Map<String, Object>> reply;
+        if (body.containsKey(FIELD_DATA) && (data == null || data instanceof Map<?, ?>)) {
+            reply = new MessagingRequestReplyMessage<>(requestId, MessagingRequestReplyMessage.Type.RESPONSE,
+                data == null ? null : DDRemoteDamPayload.copyOf((Map<?, ?>) data), null);
+        } else {
+            reply = new MessagingRequestReplyMessage<>(requestId, MessagingRequestReplyMessage.Type.ERROR, null,
+                MessagingRequestReplyMessage.Error.valueOf(string(body, FIELD_ERROR)));
+        }
+        Registration opened;
+        synchronized (lock) {
+            opened = registration;
+            if (opened == null || opened.closed) {
+                return;
+            }
+        }
+        opened.listener.onMessage(reply);
+    }
+
+    @NotNull
+    private CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message, @NotNull Sender destination) {
         synchronized (lock) {
             if (registration == null || registration.closed) {
                 return CompletableFuture.failedFuture(new MessagingRequestReplyException(MessagingRequestReplyException.Reason.CLOSED));
@@ -160,26 +198,13 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                 return CompletableFuture.failedFuture(
                     new MessagingRequestReplyException(MessagingRequestReplyException.Reason.DISCONNECTED));
             }
-            if (message.type() == MessagingRequestReplyMessage.Type.REQUEST && !registration.endpointId.equals(message.replyTo())) {
-                return CompletableFuture.failedFuture(new IllegalArgumentException("Request origin does not match its endpoint"));
-            }
         }
         if (!sendBudget.tryAcquire()) {
             return CompletableFuture.failedFuture(new MessagingRequestReplyException(MessagingRequestReplyException.Reason.OVERLOADED));
         }
         try {
-            Map<String, Object> envelope = new LinkedHashMap<>();
-            envelope.put(FIELD_REQUEST_ID, message.requestId().toString());
-            envelope.put(FIELD_REPLY_TO, message.replyTo().toString());
-            envelope.put(FIELD_TYPE, message.type().name());
-            if (message.type() == MessagingRequestReplyMessage.Type.ERROR) {
-                envelope.put(FIELD_ERROR, Objects.requireNonNull(message.error()).name());
-            } else {
-                envelope.put(FIELD_DATA, message.payload());
-            }
-            String target = message.type() == MessagingRequestReplyMessage.Type.REQUEST ? topic : replyPrefix + message.replyTo();
             CompletableFuture<Void> result = new CompletableFuture<>();
-            Objects.requireNonNull(sender.send(new DDRemoteDamMessage(target, MESSAGE_TYPE, envelope))).whenComplete((ignored, error) -> {
+            Objects.requireNonNull(destination.send(encode(message))).whenComplete((ignored, error) -> {
                 sendBudget.release();
                 if (error == null) {
                     result.complete(null);
@@ -194,6 +219,20 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         }
     }
 
+    @NotNull
+    private DDRemoteDamMessage encode(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
+        Map<String, Object> envelope = new LinkedHashMap<>();
+        envelope.put(FIELD_REQUEST_ID, message.requestId().toString());
+        envelope.put(FIELD_TYPE, message.type().name());
+        if (message.type() == MessagingRequestReplyMessage.Type.ERROR) {
+            envelope.put(FIELD_ERROR, Objects.requireNonNull(message.error()).name());
+        } else {
+            envelope.put(FIELD_DATA, message.payload());
+        }
+        String target = message.type() == MessagingRequestReplyMessage.Type.REQUEST ? topic : null;
+        return new DDRemoteDamMessage(target, MESSAGE_TYPE, envelope);
+    }
+
     @Override
     public void close() {
         Registration stopped;
@@ -206,45 +245,66 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         }
     }
 
+    public static boolean isRequest(@NotNull DDRemoteDamMessage message) {
+        var request = decode(message);
+        return request != null && request.type() == MessagingRequestReplyMessage.Type.REQUEST;
+    }
+
+    public static boolean matchesReply(@NotNull DDRemoteDamMessage request, @NotNull DDRemoteDamMessage reply) {
+        var original = decode(request);
+        var response = decode(reply);
+        return original != null && original.type() == MessagingRequestReplyMessage.Type.REQUEST
+            && response != null && response.type() != MessagingRequestReplyMessage.Type.REQUEST
+            && response.requestId().equals(original.requestId());
+    }
+
     @NotNull
-    private static String replyPrefix(@NotNull String topic) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(topic.getBytes(StandardCharsets.UTF_8));
-            return "datadam.reply.v1." + HexFormat.of().formatHex(digest) + ".";
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+    public static Map<String, Object> body(@NotNull MessagingRequestReplyMessage<Map<String, Object>> reply) {
+        return reply.type() == MessagingRequestReplyMessage.Type.ERROR
+            ? Map.of(FIELD_ERROR, Objects.requireNonNull(reply.error()).name())
+            : Collections.singletonMap(FIELD_DATA, reply.payload());
     }
 
     @Nullable
-    private static MessagingRequestReplyMessage<Map<String, Object>> decode(@NotNull DDRemoteDamMessage message) {
+    public static MessagingRequestReplyMessage<Map<String, Object>> decode(@NotNull DDRemoteDamMessage message) {
         if (!MESSAGE_TYPE.equals(message.type())) {
             return null;
         }
         try {
             Map<String, Object> envelope = message.payload();
             UUID requestId = uuid(envelope, FIELD_REQUEST_ID);
-            UUID replyTo = uuid(envelope, FIELD_REPLY_TO);
             MessagingRequestReplyMessage.Type type = MessagingRequestReplyMessage.Type.valueOf(string(envelope, FIELD_TYPE));
-            Object data = envelope.get(FIELD_DATA);
-            MessagingRequestReplyMessage.Error error = null;
-            Map<String, Object> payload = null;
-            if (type == MessagingRequestReplyMessage.Type.ERROR) {
-                if (data != null) {
-                    return null;
-                }
-                error = MessagingRequestReplyMessage.Error.valueOf(string(envelope, FIELD_ERROR));
-            } else {
-                if (envelope.containsKey(FIELD_ERROR) || !envelope.containsKey(FIELD_DATA) || data != null && !(data instanceof Map<?, ?>)
-                    || type == MessagingRequestReplyMessage.Type.REQUEST && data == null) {
-                    return null;
-                }
-                payload = data == null ? null : DDRemoteDamPayload.copyOf((Map<?, ?>) data);
+            if ((type == MessagingRequestReplyMessage.Type.REQUEST) != (message.topic() != null)) {
+                return null;
             }
-            return new MessagingRequestReplyMessage<>(requestId, replyTo, type, payload, error);
+            if (type != MessagingRequestReplyMessage.Type.ERROR) {
+                return new MessagingRequestReplyMessage<>(requestId, type, payload(envelope, type), null);
+            }
+            if (envelope.containsKey(FIELD_DATA)) {
+                return null;
+            }
+            var error = MessagingRequestReplyMessage.Error.valueOf(string(envelope, FIELD_ERROR));
+            return new MessagingRequestReplyMessage<>(requestId, type, null, error);
         } catch (IllegalArgumentException e) {
             return null;
         }
+    }
+
+    @Nullable
+    private static Map<String, Object> payload(
+        @NotNull Map<String, Object> envelope, @NotNull MessagingRequestReplyMessage.Type type
+    ) {
+        Object data = envelope.get(FIELD_DATA);
+        if (envelope.containsKey(FIELD_ERROR) || !envelope.containsKey(FIELD_DATA)) {
+            throw new IllegalArgumentException("Invalid request/reply field");
+        }
+        if (data == null && type != MessagingRequestReplyMessage.Type.REQUEST) {
+            return null;
+        }
+        if (data instanceof Map<?, ?> map) {
+            return DDRemoteDamPayload.copyOf(map);
+        }
+        throw new IllegalArgumentException("Invalid request/reply field");
     }
 
     @NotNull
@@ -266,8 +326,6 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     }
 
     private final class Registration implements MessagingSubscription {
-        private final UUID endpointId;
-        private final String replyTopic;
         private final Listener<Map<String, Object>> listener;
         private final List<DDRemoteDamSubscription> subscriptions = new ArrayList<>();
         private final ArrayDeque<Delivery> deliveries = new ArrayDeque<>();
@@ -278,9 +336,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         private boolean delivering;
         private boolean closed;
 
-        private Registration(@NotNull UUID endpointId, @NotNull Listener<Map<String, Object>> listener) {
-            this.endpointId = endpointId;
-            this.replyTopic = replyPrefix + endpointId;
+        private Registration(@NotNull Listener<Map<String, Object>> listener) {
             this.listener = listener;
         }
 
@@ -327,18 +383,44 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                 && !status.session().isSameSession(next.session());
             status = next;
             openingDisconnected |= opening && disconnected;
-            return disconnected && enqueue(null);
+            return disconnected && enqueue(null, sender);
         }
 
-        private void receive(@NotNull DDRemoteDamSessionInfo session, @NotNull DDRemoteDamMessage message, boolean requestTopic) {
-            MessagingRequestReplyMessage<Map<String, Object>> frame = decode(message);
-            if (frame == null || (requestTopic ? frame.type() != MessagingRequestReplyMessage.Type.REQUEST
-                : frame.type() == MessagingRequestReplyMessage.Type.REQUEST || !endpointId.equals(frame.replyTo()))) {
+        @NotNull
+        private DDRemoteDamMessageListener requestListener() {
+            return new DDRemoteDamMessageListener() {
+                @Override
+                public void onMessage(@NotNull DDRemoteDamSessionInfo session, @NotNull DDRemoteDamMessage message) {
+                    receive(session, message, topic, sender);
+                }
+
+                @Override
+                public void onMessage(
+                    @NotNull DDRemoteDamSessionInfo session,
+                    @NotNull DDRemoteDamMessage message,
+                    @NotNull DDRemoteDamMessageListener.ReplySender replySender
+                ) {
+                    receive(session, message, topic, replySender::send);
+                }
+            };
+        }
+
+        private void receive(
+            @NotNull DDRemoteDamSessionInfo session,
+            @NotNull DDRemoteDamMessage message,
+            @Nullable String expectedTopic,
+            @NotNull Sender destination
+        ) {
+            if (!Objects.equals(expectedTopic, message.topic())) {
+                return;
+            }
+            var frame = decode(message);
+            if (frame == null) {
                 return;
             }
             boolean drain = false;
             synchronized (lock) {
-                if (closed || !(requestTopic ? topic : replyTopic).equals(message.topic())) {
+                if (closed) {
                     return;
                 }
                 if (channel != null) {
@@ -347,18 +429,14 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                         return;
                     }
                     drain = updateState(current);
-                    drain |= enqueue(frame);
+                    drain |= enqueue(frame, destination);
                 }
             }
             if (channel == null) {
                 try {
-                    listener.onMessage(frame);
+                    deliver(frame, destination);
                 } catch (RuntimeException | Error e) {
-                    try {
-                        close();
-                    } catch (RuntimeException closeFailure) {
-                        e.addSuppressed(closeFailure);
-                    }
+                    closeAfterDeliveryFailure(e);
                     throw e;
                 }
             } else if (drain) {
@@ -366,7 +444,15 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             }
         }
 
-        private boolean enqueue(@Nullable MessagingRequestReplyMessage<Map<String, Object>> message) {
+        private void deliver(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message, @NotNull Sender destination) {
+            if (message.type() == MessagingRequestReplyMessage.Type.REQUEST) {
+                listener.onRequest(message, reply -> DDRemoteDamRequestReplyTransport.this.send(reply, destination));
+            } else {
+                listener.onMessage(message);
+            }
+        }
+
+        private boolean enqueue(@Nullable MessagingRequestReplyMessage<Map<String, Object>> message, @NotNull Sender destination) {
             if (message == null) {
                 if (!deliveries.isEmpty() && deliveries.getLast().message() == null) {
                     return false;
@@ -377,7 +463,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             } else if (deliveries.size() >= MAX_PENDING_DELIVERIES) {
                 return false;
             }
-            deliveries.add(new Delivery(message));
+            deliveries.add(new Delivery(message, destination));
             if (delivering) {
                 return false;
             }
@@ -399,16 +485,20 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                     if (delivery.message() == null) {
                         listener.onDisconnect();
                     } else {
-                        listener.onMessage(delivery.message());
+                        deliver(delivery.message(), delivery.destination());
                     }
                 }
             } catch (RuntimeException | Error e) {
-                try {
-                    close();
-                } catch (RuntimeException closeFailure) {
-                    e.addSuppressed(closeFailure);
-                }
+                closeAfterDeliveryFailure(e);
                 throw e;
+            }
+        }
+
+        private void closeAfterDeliveryFailure(@NotNull Throwable failure) {
+            try {
+                close();
+            } catch (RuntimeException closeFailure) {
+                failure.addSuppressed(closeFailure);
             }
         }
 
@@ -442,6 +532,6 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         }
     }
 
-    private record Delivery(@Nullable MessagingRequestReplyMessage<Map<String, Object>> message) {
+    private record Delivery(@Nullable MessagingRequestReplyMessage<Map<String, Object>> message, @NotNull Sender destination) {
     }
 }
