@@ -43,6 +43,13 @@ If registration of a new Dam exceeds the account limit, the server closes the co
 WebSocket code `4409` (`REGISTRATION_LIMIT_EXCEEDED`) and a displayable reason. Clients should not automatically
 retry this rejection.
 
+Desktop sends the release version in `hello.payload.protocolVersion` and in the `X-DBeaver-Protocol-Version`
+HTTP header on the WebSocket request, including reconnects. `protocolVersion` is separate from the product
+version. The server stores the original value and uses it when the session resumes.
+The server rejects sessions below its minimum protocol version before `ready`
+with `4413` (`PROTOCOL_VERSION_UNSUPPORTED`). For clients that omit the version, the server uses `4409` so older
+desktops can display the upgrade message and stop automatic connection attempts.
+
 `DDRemoteDamMessage` takes defensive payload snapshots.
 
 `workspaceId` is required and must be a nonblank string of at most 256 UTF-16 units. Missing, null, blank, non-string,

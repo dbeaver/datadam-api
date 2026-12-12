@@ -16,13 +16,16 @@
  */
 package com.dbeaver.datadam.dam.remote.api.service.desktop;
 
+import com.dbeaver.datadam.api.base.DDProtocolVersion;
 import com.dbeaver.datadam.api.base.DDRemoteService;
 import com.dbeaver.datadam.dam.remote.api.exception.DDRemoteDamException;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSettings;
+import org.jkiss.api.ApiVersion;
 import org.jkiss.code.NotNull;
 
 public interface DDRemoteDamSettingsService extends DDRemoteService {
     String SERVICE_ID = "dbeaver.dam.settings";
 
+    @ApiVersion(version = DDProtocolVersion.BASELINE)
     void updateSettings(@NotNull DDRemoteDamSettings settings) throws DDRemoteDamException;
 }
