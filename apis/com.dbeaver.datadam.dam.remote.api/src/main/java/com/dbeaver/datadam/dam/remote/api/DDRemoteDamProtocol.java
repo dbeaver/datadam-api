@@ -356,7 +356,7 @@ public final class DDRemoteDamProtocol {
 
     public static final class VersionMismatchException extends IllegalArgumentException {
         private VersionMismatchException() {
-            super("Remote Dam protocol version " + PROTOCOL_VERSION + " is required");
+            super("Update DBeaver to connect to DataDam");
         }
     }
 }
