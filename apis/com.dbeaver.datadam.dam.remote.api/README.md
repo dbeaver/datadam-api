@@ -52,8 +52,8 @@ Desktop sends the release version as a string in `hello.payload.protocolVersion`
 `X-DBeaver-Protocol-Version` HTTP header on the WebSocket request, including reconnects. It is separate from
 both the product version and the integer `wireVersion`. The server stores the original release version and uses it
 when the session resumes. After the wire-version check, the server rejects sessions below its minimum release version
-before `ready` with `4413` (`PROTOCOL_VERSION_UNSUPPORTED`). An omitted release version is rejected the same way.
-Every "update the client" rejection uses `4413` with a displayable reason, so the desktop shows one dialog.
+before `ready` with `4413` (`PROTOCOL_VERSION_UNSUPPORTED`). If the release version is omitted, the server uses
+`4409` so older desktops can display the upgrade message and stop automatic connection attempts.
 
 `DDRemoteDamMessage` takes defensive payload snapshots.
 
