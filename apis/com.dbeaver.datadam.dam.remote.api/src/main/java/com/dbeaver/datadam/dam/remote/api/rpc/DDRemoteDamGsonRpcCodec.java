@@ -119,9 +119,8 @@ public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> 
 
     @Override
     public void release(@Nullable Object payload, @NotNull Type type) {
-        UUID streamId = DDRemoteDamStreamRefs.parse(payload);
-        if (streams != null && type == InputStream.class && streamId != null) {
-            streams.discard(streamId);
+        if (streams != null) {
+            DDRemoteDamStreamRefs.find(payload).forEach(streams::discard);
         }
     }
 

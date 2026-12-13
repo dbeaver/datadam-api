@@ -16,6 +16,8 @@
  */
 package com.dbeaver.datadam.dam.remote.api.rpc;
 
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamRefs;
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreams;
 import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -23,10 +25,14 @@ import com.google.gson.reflect.TypeToken;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 class DDRemoteDamGsonRpcCodecTest {
     private final DDRemoteDamGsonRpcCodec codec = new DDRemoteDamGsonRpcCodec(new Gson());
@@ -75,6 +81,38 @@ class DDRemoteDamGsonRpcCodecTest {
         Assertions.assertThrows(NullPointerException.class, () -> codec.decode(null, null));
     }
 
+    @Test
+    void releasesStreamsNestedInArguments() {
+        var discarded = new ArrayList<UUID>();
+        var streams = new DDRemoteDamStreams() {
+            @Override
+            public UUID publish(InputStream source) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public InputStream open(UUID streamId) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void discard(UUID streamId) {
+                discarded.add(streamId);
+            }
+        };
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        Map<String, Object> upload = Map.of("title", "report", "files", List.of(
+            Map.of(DDRemoteDamStreamRefs.FIELD, first.toString()), Map.of(DDRemoteDamStreamRefs.FIELD, second.toString())));
+
+        new DDRemoteDamGsonRpcCodec(new Gson(), streams).release(upload, Upload.class);
+
+        Assertions.assertEquals(Set.of(first, second), Set.copyOf(discarded));
+    }
+
     private record Item(String messageText, List<Integer> numbers) {
+    }
+
+    private record Upload(String title, List<InputStream> files) {
     }
 }
