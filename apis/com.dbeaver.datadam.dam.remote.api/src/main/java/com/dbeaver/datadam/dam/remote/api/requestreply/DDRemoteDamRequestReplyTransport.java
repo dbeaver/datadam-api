@@ -17,6 +17,7 @@
 package com.dbeaver.datadam.dam.remote.api.requestreply;
 
 import com.dbeaver.datadam.dam.remote.api.exception.DDRemoteDamException;
+import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamCaller;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamPayload;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionInfo;
@@ -434,7 +435,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             }
             if (channel == null) {
                 try {
-                    deliver(frame, destination);
+                    DDRemoteDamCaller.run(DDRemoteDamCaller.of(session), () -> deliver(frame, destination));
                 } catch (RuntimeException | Error e) {
                     closeAfterDeliveryFailure(e);
                     throw e;

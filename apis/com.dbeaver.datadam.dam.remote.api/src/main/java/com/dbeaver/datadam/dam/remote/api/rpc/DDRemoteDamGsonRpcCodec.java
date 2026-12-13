@@ -17,6 +17,7 @@
 package com.dbeaver.datadam.dam.remote.api.rpc;
 
 import com.dbeaver.messaging.rpc.MessagingRpcCodec;
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamRefs;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreams;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
@@ -86,13 +87,19 @@ public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> 
             .registerTypeHierarchyAdapter(InputStream.class, new TypeAdapter<InputStream>() {
                 @Override
                 public void write(@NotNull JsonWriter out, @NotNull InputStream value) throws IOException {
-                    out.value(streams.publish(value).toString());
+                    out.beginObject().name(DDRemoteDamStreamRefs.FIELD).value(streams.publish(value).toString()).endObject();
                 }
 
                 @Override
                 @NotNull
                 public InputStream read(@NotNull JsonReader in) throws IOException {
-                    return streams.open(UUID.fromString(in.nextString()));
+                    in.beginObject();
+                    if (!DDRemoteDamStreamRefs.FIELD.equals(in.nextName())) {
+                        throw new JsonParseException("Invalid RPC stream reference");
+                    }
+                    UUID streamId = UUID.fromString(in.nextString());
+                    in.endObject();
+                    return streams.open(streamId);
                 }
             }.nullSafe())
             .create());
@@ -112,8 +119,9 @@ public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> 
 
     @Override
     public void release(@Nullable Object payload, @NotNull Type type) {
-        if (streams != null && type == InputStream.class && payload instanceof String streamId) {
-            streams.discard(UUID.fromString(streamId));
+        UUID streamId = DDRemoteDamStreamRefs.parse(payload);
+        if (streams != null && type == InputStream.class && streamId != null) {
+            streams.discard(streamId);
         }
     }
 

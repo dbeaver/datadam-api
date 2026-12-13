@@ -29,6 +29,7 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 class DDRemoteDamStreamProtocolTest {
@@ -71,7 +72,7 @@ class DDRemoteDamStreamProtocolTest {
 
         Object encoded = codec.encode(new ByteArrayInputStream(new byte[] {1}), InputStream.class);
 
-        Assertions.assertEquals(STREAM_ID.toString(), encoded);
+        Assertions.assertEquals(Map.of(DDRemoteDamStreamRefs.FIELD, STREAM_ID.toString()), encoded);
         Assertions.assertSame(source, codec.decode(encoded, InputStream.class));
         codec.release(encoded, InputStream.class);
         Assertions.assertEquals(List.of(STREAM_ID), discarded);
