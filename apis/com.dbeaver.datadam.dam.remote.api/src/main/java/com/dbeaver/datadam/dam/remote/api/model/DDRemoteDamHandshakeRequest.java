@@ -16,6 +16,7 @@
  */
 package com.dbeaver.datadam.dam.remote.api.model;
 
+import com.dbeaver.datadam.api.base.DDProtocolVersion;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -26,7 +27,8 @@ public record DDRemoteDamHandshakeRequest(
     @NotNull String clientDamId,
     @NotNull String product,
     @NotNull String version,
-    @Nullable String suggestedName
+    @Nullable String suggestedName,
+    @Nullable String protocolVersion
 ) implements DDRemoteDamRegistrationRequest {
     public static final int MAX_WORKSPACE_ID_LENGTH = 256;
     public static final int MAX_CLIENT_DAM_ID_LENGTH = 2048;
@@ -36,6 +38,13 @@ public record DDRemoteDamHandshakeRequest(
         @NotNull String clientDamId, @NotNull String product, @NotNull String version
     ) {
         this(appDeploymentId, appInstanceId, workspaceId, clientDamId, product, version, null);
+    }
+
+    public DDRemoteDamHandshakeRequest(
+        @NotNull String appDeploymentId, @NotNull String appInstanceId, @NotNull String workspaceId,
+        @NotNull String clientDamId, @NotNull String product, @NotNull String version, @Nullable String suggestedName
+    ) {
+        this(appDeploymentId, appInstanceId, workspaceId, clientDamId, product, version, suggestedName, null);
     }
 
     public DDRemoteDamHandshakeRequest {
@@ -51,6 +60,9 @@ public record DDRemoteDamHandshakeRequest(
         }
         DDRemoteDamMessage.requireText(product, "product");
         DDRemoteDamMessage.requireText(version, "version");
+        if (protocolVersion != null && !DDProtocolVersion.isValid(protocolVersion)) {
+            throw new IllegalArgumentException("Invalid protocol version");
+        }
         if (suggestedName != null) {
             suggestedName = DDRemoteDam.normalizeName(suggestedName);
         }

@@ -16,11 +16,13 @@
  */
 package com.dbeaver.datadam.mcp.api.service.desktop;
 
+import com.dbeaver.datadam.api.base.DDProtocolVersion;
 import com.dbeaver.datadam.api.base.DDRemoteService;
 import com.dbeaver.datadam.mcp.api.exception.DDMcpFunctionException;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionCall;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionDescriptor;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionResult;
+import org.jkiss.api.ApiVersion;
 import org.jkiss.code.NotNull;
 
 import java.util.List;
@@ -31,9 +33,11 @@ import java.util.List;
 public interface DDMcpFunctionService extends DDRemoteService {
     String SERVICE_ID = "dbeaver.mcp.functions";
 
+    @ApiVersion(version = DDProtocolVersion.BASELINE)
     @NotNull
     List<DDMcpFunctionDescriptor> getFunctions() throws DDMcpFunctionException;
 
+    @ApiVersion(version = DDProtocolVersion.BASELINE)
     @NotNull
     DDMcpFunctionResult callFunction(@NotNull DDMcpFunctionCall call) throws DDMcpFunctionException;
 }

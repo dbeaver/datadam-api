@@ -9,10 +9,10 @@ See [Messaging](MESSAGING.md) for the neutral request/reply and typed RPC contra
 
 ## Session identity and handshake
 
-On `/ws`, `hello` and `resume` carry the integer `protocolVersion: 1` (`DDRemoteDamProtocol.PROTOCOL_VERSION`)
-in their payload. The server confirms it in `ready`. A missing or incompatible version closes the upgraded socket
-with code `1002` (`PROTOCOL_ERROR`) before registration or resume. Desktop does not accept `ready` without the
-expected version. Application messages do not repeat the protocol version.
+On `/ws`, `hello` and `resume` carry the integer `wireVersion: 1` (`DDRemoteDamProtocol.PROTOCOL_VERSION`)
+in their payload. The server confirms it in `ready`. A missing or incompatible wire version closes the upgraded
+socket with code `1002` (`PROTOCOL_ERROR`) before registration or resume. Desktop does not accept `ready`
+without the expected wire version. Application messages do not repeat it.
 
 `DDRemoteDamHandshakeRequest` holds `hello` metadata: `appDeploymentId`, `appInstanceId`, `workspaceId`,
 `clientDamId`, `product`, and the product `version`, in that constructor order. All six fields are mandatory.
@@ -48,6 +48,13 @@ If registration of a new Dam exceeds the account limit, the server closes the co
 WebSocket code `4409` (`REGISTRATION_LIMIT_EXCEEDED`) and a displayable reason. Clients should not automatically
 retry this rejection.
 
+Desktop sends the release version as a string in `hello.payload.protocolVersion` and in the
+`X-DBeaver-Protocol-Version` HTTP header on the WebSocket request, including reconnects. It is separate from
+both the product version and the integer `wireVersion`. The server stores the original release version and uses it
+when the session resumes. After the wire-version check, the server rejects sessions below its minimum release version
+before `ready` with `4413` (`PROTOCOL_VERSION_UNSUPPORTED`). If the release version is omitted, the server uses
+`4409` so older desktops can display the upgrade message and stop automatic connection attempts.
+
 `DDRemoteDamMessage` takes defensive payload snapshots.
 
 `workspaceId` is required and must be a nonblank string of at most 256 UTF-16 units. Missing, null, blank, non-string,
@@ -77,7 +84,7 @@ WebSocket and sends `resume` (`DDRemoteDamRegistrationRequest.Resume`) with thes
 
 | Field | Meaning |
 | --- | --- |
-| `protocolVersion` | Protocol version offered for the new connection. |
+| `wireVersion` | WebSocket frame format version offered for the new connection. |
 | `damSessionId` | The ID returned in the initial `ready`. |
 | `damSecret` | The permanent credential sent in `hello`. |
 
@@ -86,8 +93,8 @@ Its `ready` response keeps the same `damSessionId`. The credential does not rota
 The settled connection generation is nonsecret server-side state that tracks which connection owns the session.
 It is never sent on the wire. A disconnected session can be resumed for five minutes.
 
-Missing or malformed `resume` fields use close code `1007` (`BAD_DATA`). Owner or credential mismatches in a well-formed
-request use `4410` (`RESUME_REJECTED`); DBeaver stops rather than automatically falling back to `hello`.
+Missing or malformed `damSessionId` or `damSecret` fields use close code `1007` (`BAD_DATA`). Owner or credential
+mismatches in a well-formed request use `4410` (`RESUME_REJECTED`); DBeaver stops rather than falling back to `hello`.
 A temporary server failure (`1011`) allows retrying `resume` with backoff. On `4411` (`RESUME_EXPIRED`), the server
 has verified the owner and credential, but the session has expired; DBeaver starts a new session with `hello` using
 the same permanent credential. Reconnecting does not replay pending RPC calls.

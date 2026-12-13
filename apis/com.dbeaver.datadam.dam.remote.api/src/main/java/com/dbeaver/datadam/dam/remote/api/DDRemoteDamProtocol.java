@@ -56,19 +56,21 @@ public final class DDRemoteDamProtocol {
     public static final int RESUME_REJECTED = 4410;
     public static final int RESUME_EXPIRED = 4411;
     public static final int DAM_REGISTRATION_REJECTED = 4412;
+    public static final int PROTOCOL_VERSION_UNSUPPORTED = 4413;
     private static final Set<String> CONTROL_TYPES = Set.of(
         TYPE_HANDSHAKE_REQUEST, TYPE_HANDSHAKE_RESPONSE, TYPE_AUTHENTICATION_REQUEST, TYPE_RECONNECT_REQUEST);
 
     private static final String FIELD_TOPIC = "topic";
     private static final String FIELD_TYPE = "type";
     private static final String FIELD_PAYLOAD = "payload";
-    private static final String FIELD_PROTOCOL_VERSION = "protocolVersion";
+    private static final String FIELD_WIRE_VERSION = "wireVersion";
     private static final String FIELD_APP_DEPLOYMENT_ID = "appDeploymentId";
     private static final String FIELD_APP_INSTANCE_ID = "appInstanceId";
     private static final String FIELD_WORKSPACE_ID = "workspaceId";
     private static final String FIELD_CLIENT_DAM_ID = "clientDamId";
     private static final String FIELD_PRODUCT = "product";
     private static final String FIELD_VERSION = "version";
+    private static final String FIELD_PROTOCOL_VERSION = "protocolVersion";
     private static final String FIELD_SUGGESTED_NAME = "suggestedName";
     private static final String FIELD_DAM_SESSION_ID = "damSessionId";
     private static final String FIELD_DAM_SECRET = "damSecret";
@@ -163,13 +165,16 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     private static JsonObject writeHandshakePayload(@NotNull DDRemoteDamHandshakeRequest hello) {
-        JsonObject payload = versionedPayload();
+        JsonObject payload = wireVersionedPayload();
         payload.addProperty(FIELD_APP_DEPLOYMENT_ID, hello.appDeploymentId());
         payload.addProperty(FIELD_APP_INSTANCE_ID, hello.appInstanceId());
         payload.addProperty(FIELD_WORKSPACE_ID, hello.workspaceId());
         payload.addProperty(FIELD_CLIENT_DAM_ID, hello.clientDamId());
         payload.addProperty(FIELD_PRODUCT, hello.product());
         payload.addProperty(FIELD_VERSION, hello.version());
+        if (hello.protocolVersion() != null) {
+            payload.addProperty(FIELD_PROTOCOL_VERSION, hello.protocolVersion());
+        }
         if (hello.suggestedName() != null) {
             payload.addProperty(FIELD_SUGGESTED_NAME, hello.suggestedName());
         }
@@ -178,7 +183,7 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     public static String encodeReconnectRequest(@NotNull DDRemoteDamRegistrationRequest.Resume request) {
-        JsonObject payload = versionedPayload();
+        JsonObject payload = wireVersionedPayload();
         payload.addProperty(FIELD_DAM_SESSION_ID, request.damSessionId());
         payload.addProperty(FIELD_DAM_SECRET, request.damSecret().value());
         return envelope(TYPE_RECONNECT_REQUEST, payload).toString();
@@ -204,7 +209,7 @@ public final class DDRemoteDamProtocol {
                     : hello;
             }
             case TYPE_RECONNECT_REQUEST -> {
-                requireVersion(payload);
+                requireWireVersion(payload);
                 yield new DDRemoteDamRegistrationRequest.Resume(readString(payload, FIELD_DAM_SESSION_ID), readDamSecret(payload));
             }
             default -> throw new IllegalArgumentException("Expected a registration request");
@@ -218,7 +223,7 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     private static DDRemoteDamHandshakeRequest readHandshakeRequest(@NotNull JsonObject payload) {
-        requireVersion(payload);
+        requireWireVersion(payload);
         if (payload.has(FIELD_DAM_SESSION_ID)) {
             throw new IllegalArgumentException("Dam session ID requires a resume request");
         }
@@ -230,13 +235,15 @@ public final class DDRemoteDamProtocol {
             readString(payload, FIELD_PRODUCT),
             readString(payload, FIELD_VERSION),
             payload.has(FIELD_SUGGESTED_NAME) && !payload.get(FIELD_SUGGESTED_NAME).isJsonNull()
-                ? readString(payload, FIELD_SUGGESTED_NAME) : null
+                ? readString(payload, FIELD_SUGGESTED_NAME) : null,
+            payload.has(FIELD_PROTOCOL_VERSION) && !payload.get(FIELD_PROTOCOL_VERSION).isJsonNull()
+                ? readString(payload, FIELD_PROTOCOL_VERSION) : null
         );
     }
 
     @NotNull
     public static String encodeHandshakeResponse(@NotNull DDRemoteDamHandshakeResponse ready) {
-        JsonObject payload = versionedPayload();
+        JsonObject payload = wireVersionedPayload();
         payload.addProperty(FIELD_DAM_SESSION_ID, ready.damSessionId());
         payload.addProperty(FIELD_ACCOUNT_ID, ready.accountId().toString());
         payload.add("settings", new Gson().toJsonTree(ready.settings()));
@@ -249,7 +256,7 @@ public final class DDRemoteDamProtocol {
     @NotNull
     public static DDRemoteDamHandshakeResponse decodeHandshakeResponse(@NotNull String message) {
         JsonObject payload = readControlPayload(message, TYPE_HANDSHAKE_RESPONSE);
-        requireVersion(payload);
+        requireWireVersion(payload);
         DDRemoteDamSettings settings = DDRemoteDamSettings.EMPTY;
         if (payload.has("settings")) {
             JsonElement value = payload.get("settings");
@@ -270,14 +277,14 @@ public final class DDRemoteDamProtocol {
     }
 
     @NotNull
-    private static JsonObject versionedPayload() {
+    private static JsonObject wireVersionedPayload() {
         var payload = new JsonObject();
-        payload.addProperty(FIELD_PROTOCOL_VERSION, PROTOCOL_VERSION);
+        payload.addProperty(FIELD_WIRE_VERSION, PROTOCOL_VERSION);
         return payload;
     }
 
-    private static void requireVersion(@NotNull JsonObject payload) {
-        if (!(payload.get(FIELD_PROTOCOL_VERSION) instanceof JsonPrimitive version)
+    private static void requireWireVersion(@NotNull JsonObject payload) {
+        if (!(payload.get(FIELD_WIRE_VERSION) instanceof JsonPrimitive version)
             || !version.isNumber() || !Integer.toString(PROTOCOL_VERSION).equals(version.getAsString())) {
             throw new VersionMismatchException();
         }
