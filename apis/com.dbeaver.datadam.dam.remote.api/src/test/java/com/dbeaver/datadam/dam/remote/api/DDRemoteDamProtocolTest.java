@@ -89,7 +89,7 @@ class DDRemoteDamProtocolTest {
 
         JsonObject frame = JsonParser.parseString(encoded).getAsJsonObject();
         JsonObject payload = frame.getAsJsonObject("payload");
-        assertEquals(DDRemoteDamProtocol.PROTOCOL_VERSION, payload.get(WIRE_VERSION_FIELD).getAsInt());
+        assertEquals(DDRemoteDamProtocol.WIRE_VERSION, payload.get(WIRE_VERSION_FIELD).getAsInt());
         assertEquals(hello.protocolVersion(), payload.get("protocolVersion").getAsString());
         payload.remove("protocolVersion");
         assertNull(DDRemoteDamProtocol.decodeHandshakeRequest(frame.toString()).protocolVersion());
@@ -187,7 +187,7 @@ class DDRemoteDamProtocolTest {
         assertEquals(2, envelope.size());
         var payload = envelope.getAsJsonObject("payload");
         assertEquals(7, payload.size());
-        assertEquals(DDRemoteDamProtocol.PROTOCOL_VERSION, payload.get(WIRE_VERSION_FIELD).getAsInt());
+        assertEquals(DDRemoteDamProtocol.WIRE_VERSION, payload.get(WIRE_VERSION_FIELD).getAsInt());
         assertEquals(hello.version(), payload.get("version").getAsString());
         assertEquals("workspace-1", envelope.getAsJsonObject("payload").get("workspaceId").getAsString());
         assertEquals("client-dam_1", envelope.getAsJsonObject("payload").get("clientDamId").getAsString());
@@ -210,10 +210,10 @@ class DDRemoteDamProtocolTest {
         assertEquals(damSecret.value(), helloPayload.get("damSecret").getAsString());
         var resumePayload = JsonParser.parseString(encodedResume).getAsJsonObject().getAsJsonObject("payload");
         assertEquals(Set.of("damSessionId", "damSecret", WIRE_VERSION_FIELD), resumePayload.keySet());
-        assertEquals(DDRemoteDamProtocol.PROTOCOL_VERSION, resumePayload.get(WIRE_VERSION_FIELD).getAsInt());
+        assertEquals(DDRemoteDamProtocol.WIRE_VERSION, resumePayload.get(WIRE_VERSION_FIELD).getAsInt());
         var readyPayload = JsonParser.parseString(encodedReady).getAsJsonObject().getAsJsonObject("payload");
         assertEquals(Set.of("damSessionId", "settings", "authenticationRefresh", "accountId", WIRE_VERSION_FIELD), readyPayload.keySet());
-        assertEquals(DDRemoteDamProtocol.PROTOCOL_VERSION, readyPayload.get(WIRE_VERSION_FIELD).getAsInt());
+        assertEquals(DDRemoteDamProtocol.WIRE_VERSION, readyPayload.get(WIRE_VERSION_FIELD).getAsInt());
         assertEquals(metadata, DDRemoteDamProtocol.decodeRegistrationRequest(DDRemoteDamProtocol.encodeHandshakeRequest(metadata)));
         assertEquals(hello, DDRemoteDamProtocol.decodeRegistrationRequest(encodedHello));
         assertEquals(resume, DDRemoteDamProtocol.decodeRegistrationRequest(encodedResume));

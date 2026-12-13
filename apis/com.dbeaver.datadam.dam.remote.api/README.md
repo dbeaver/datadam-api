@@ -9,7 +9,7 @@ See [Messaging](MESSAGING.md) for the neutral request/reply and typed RPC contra
 
 ## Session identity and handshake
 
-On `/ws`, `hello` and `resume` carry the integer `wireVersion: 1` (`DDRemoteDamProtocol.PROTOCOL_VERSION`)
+On `/ws`, `hello` and `resume` carry the integer `wireVersion: 1` (`DDRemoteDamProtocol.WIRE_VERSION`)
 in their payload. The server confirms it in `ready`. A missing or incompatible wire version closes the upgraded
 socket with code `4413` (`PROTOCOL_VERSION_UNSUPPORTED`) before registration or resume. Desktop does not accept `ready`
 without the expected wire version. Application messages do not repeat it.

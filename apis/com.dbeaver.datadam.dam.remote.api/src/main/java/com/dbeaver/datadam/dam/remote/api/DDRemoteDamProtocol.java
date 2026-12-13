@@ -46,7 +46,7 @@ public final class DDRemoteDamProtocol {
     private static final Gson GSON = new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
     private static final TypeToken<Map<String, Object>> PAYLOAD_TYPE = new TypeToken<>() { };
     public static final String WEBSOCKET_PATH = "/ws";
-    public static final int PROTOCOL_VERSION = 1;
+    public static final int WIRE_VERSION = 1;
     public static final String TYPE_HANDSHAKE_REQUEST = "hello";
     public static final String TYPE_HANDSHAKE_RESPONSE = "ready";
     public static final String TYPE_AUTHENTICATION_REQUEST = "authenticate";
@@ -279,13 +279,13 @@ public final class DDRemoteDamProtocol {
     @NotNull
     private static JsonObject wireVersionedPayload() {
         var payload = new JsonObject();
-        payload.addProperty(FIELD_WIRE_VERSION, PROTOCOL_VERSION);
+        payload.addProperty(FIELD_WIRE_VERSION, WIRE_VERSION);
         return payload;
     }
 
     private static void requireWireVersion(@NotNull JsonObject payload) {
         if (!(payload.get(FIELD_WIRE_VERSION) instanceof JsonPrimitive version)
-            || !version.isNumber() || !Integer.toString(PROTOCOL_VERSION).equals(version.getAsString())) {
+            || !version.isNumber() || !Integer.toString(WIRE_VERSION).equals(version.getAsString())) {
             throw new VersionMismatchException();
         }
     }
