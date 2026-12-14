@@ -42,6 +42,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 class DDMcpFunctionContractTest {
     @Test
@@ -101,8 +102,12 @@ class DDMcpFunctionContractTest {
         arguments.put("amount", new BigDecimal("0.1234567890123456789"));
         arguments.put("value", null);
         arguments.put("nested", Map.of("items", Arrays.asList(null, true, "text", new BigInteger("9223372036854775808"))));
-        var call = new DDMcpFunctionCall("database_query", arguments);
+        var limits = new DDMcpFunctionCall.Limits(UUID.randomUUID(), UUID.randomUUID(), 10);
+        var call = new DDMcpFunctionCall("database_query", arguments, limits);
+        var legacy = new DDMcpFunctionCall("database_query", arguments);
+        Assertions.assertNull(gson.fromJson(gson.toJson(legacy), DDMcpFunctionCall.class).limits());
         var decoded = gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class);
+        Assertions.assertEquals(limits, decoded.limits());
         Assertions.assertEquals(call.functionId(), decoded.functionId());
         Assertions.assertEquals(new BigDecimal("9007199254740993"), decoded.arguments().get("id"));
         Assertions.assertEquals(new BigDecimal("0.1234567890123456789"), decoded.arguments().get("amount"));
