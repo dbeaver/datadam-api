@@ -23,17 +23,30 @@ import java.util.UUID;
 
 /**
  * Trusted gateway metadata for a Desktop tool invocation, separate from tool arguments.
- * Client ID and source IP are optional. Older gateways may omit account and policy information.
+ * The client ID identifies an OAuth registration. Client name and username are display data only.
+ * The address is the HTTP peer seen by the gateway and may identify a proxy.
  */
 public record DDMcpRequestContext(
     @Nullable String clientId,
     @NotNull UUID userId,
-    @Nullable String sourceIp,
+    @Nullable String clientAddress,
     @Nullable UUID accountId,
-    @Nullable Limits limits
+    @Nullable Limits limits,
+    @Nullable String clientName,
+    @Nullable String username
 ) {
-    public DDMcpRequestContext(@Nullable String clientId, @NotNull UUID userId, @Nullable String sourceIp) {
-        this(clientId, userId, sourceIp, null, null);
+    public DDMcpRequestContext(
+        @Nullable String clientId,
+        @NotNull UUID userId,
+        @Nullable String clientAddress,
+        @Nullable UUID accountId,
+        @Nullable Limits limits
+    ) {
+        this(clientId, userId, clientAddress, accountId, limits, null, null);
+    }
+
+    public DDMcpRequestContext(@Nullable String clientId, @NotNull UUID userId, @Nullable String clientAddress) {
+        this(clientId, userId, clientAddress, null, null);
     }
 
     @NotNull

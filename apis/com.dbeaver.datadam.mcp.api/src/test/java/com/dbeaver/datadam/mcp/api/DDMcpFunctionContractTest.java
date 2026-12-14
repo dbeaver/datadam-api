@@ -34,6 +34,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParser;
 import com.google.gson.ToNumberPolicy;
+import org.jkiss.code.NotNull;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
@@ -110,10 +111,23 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void legacyReadersIgnoreCallerMetadataAndLimits() {
+        var context = new DDMcpRequestContext(UUID.randomUUID().toString(), UUID.randomUUID(), "127.0.0.1",
+            UUID.randomUUID(), new DDMcpRequestContext.Limits(2), "Example", "user@example.test");
+        var call = new DDMcpFunctionCall("listProjects", Map.of(), context);
+        var payload = gson.toJsonTree(call);
+        Assertions.assertEquals(call, gson.fromJson(payload, DDMcpFunctionCall.class));
+        Assertions.assertEquals(new LegacyCall("listProjects", Map.of()), gson.fromJson(payload, LegacyCall.class));
+    }
+
+    private record LegacyCall(@NotNull String functionId, @NotNull Map<String, Object> arguments) {
+    }
+
+    @Test
     void readsCallerMetadataWithoutAccountOrLimits() {
         var userId = UUID.randomUUID();
         var call = gson.fromJson("""
-            {"functionId":"listProjects","arguments":{},"requestContext":{"clientId":"client","userId":"%s","sourceIp":"127.0.0.1"}}
+            {"functionId":"listProjects","arguments":{},"requestContext":{"clientId":"client","userId":"%s","clientAddress":"127.0.0.1"}}
             """.formatted(userId), DDMcpFunctionCall.class);
         Assertions.assertEquals(new DDMcpRequestContext("client", userId, "127.0.0.1"), call.requestContext());
     }
