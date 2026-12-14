@@ -28,6 +28,7 @@ import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListDatasourcesResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListProjectsResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpProject;
+import com.dbeaver.datadam.mcp.api.model.DDMcpRequestContext;
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpFunctionService;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -96,16 +97,25 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
-    void readsFunctionCallsWithMissingOrNullLimits() {
+    void readsFunctionCallsWithMissingOrNullContext() {
         var legacy = gson.fromJson("""
             {"functionId":"database_query","arguments":{"query":"SELECT 1"}}
             """, DDMcpFunctionCall.class);
         Assertions.assertEquals("database_query", legacy.functionId());
         Assertions.assertEquals(Map.of("query", "SELECT 1"), legacy.arguments());
-        Assertions.assertNull(legacy.limits());
+        Assertions.assertNull(legacy.requestContext());
 
         var call = new DDMcpFunctionCall(legacy.functionId(), legacy.arguments());
-        Assertions.assertNull(gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class).limits());
+        Assertions.assertNull(gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class).requestContext());
+    }
+
+    @Test
+    void readsCallerMetadataWithoutAccountOrLimits() {
+        var userId = UUID.randomUUID();
+        var call = gson.fromJson("""
+            {"functionId":"listProjects","arguments":{},"requestContext":{"clientId":"client","userId":"%s","sourceIp":"127.0.0.1"}}
+            """.formatted(userId), DDMcpFunctionCall.class);
+        Assertions.assertEquals(new DDMcpRequestContext("client", userId, "127.0.0.1"), call.requestContext());
     }
 
     @Test
@@ -115,10 +125,11 @@ class DDMcpFunctionContractTest {
         arguments.put("amount", new BigDecimal("0.1234567890123456789"));
         arguments.put("value", null);
         arguments.put("nested", Map.of("items", Arrays.asList(null, true, "text", new BigInteger("9223372036854775808"))));
-        var limits = new DDMcpFunctionCall.Limits(UUID.randomUUID(), UUID.randomUUID(), 10);
-        var call = new DDMcpFunctionCall("database_query", arguments, limits);
+        var context = new DDMcpRequestContext("client", UUID.randomUUID(), "127.0.0.1", UUID.randomUUID(),
+            new DDMcpRequestContext.Limits(10));
+        var call = new DDMcpFunctionCall("database_query", arguments, context);
         var decoded = gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class);
-        Assertions.assertEquals(limits, decoded.limits());
+        Assertions.assertEquals(context, decoded.requestContext());
         Assertions.assertEquals(call.functionId(), decoded.functionId());
         Assertions.assertEquals(new BigDecimal("9007199254740993"), decoded.arguments().get("id"));
         Assertions.assertEquals(new BigDecimal("0.1234567890123456789"), decoded.arguments().get("amount"));

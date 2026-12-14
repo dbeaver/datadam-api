@@ -20,18 +20,13 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.util.Map;
-import java.util.UUID;
 
 public record DDMcpFunctionCall(
     @NotNull String functionId,
     @NotNull Map<String, Object> arguments,
-    @Nullable Limits limits
+    @Nullable DDMcpRequestContext requestContext
 ) {
     public DDMcpFunctionCall(@NotNull String functionId, @NotNull Map<String, Object> arguments) {
         this(functionId, arguments, null);
-    }
-
-    /** Authenticated gateway policy. The hourly limit counts distinct project/datasource pairs per caller and account. */
-    public record Limits(@NotNull UUID accountId, @NotNull UUID userId, @Nullable Integer connectionsPerHour) {
     }
 }
