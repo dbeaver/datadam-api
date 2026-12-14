@@ -96,6 +96,19 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void readsFunctionCallsWithMissingOrNullLimits() {
+        var legacy = gson.fromJson("""
+            {"functionId":"database_query","arguments":{"query":"SELECT 1"}}
+            """, DDMcpFunctionCall.class);
+        Assertions.assertEquals("database_query", legacy.functionId());
+        Assertions.assertEquals(Map.of("query", "SELECT 1"), legacy.arguments());
+        Assertions.assertNull(legacy.limits());
+
+        var call = new DDMcpFunctionCall(legacy.functionId(), legacy.arguments());
+        Assertions.assertNull(gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class).limits());
+    }
+
+    @Test
     void preservesMapArgumentsWithoutLosingNullsOrNumericPrecision() {
         Map<String, Object> arguments = new LinkedHashMap<>();
         arguments.put("id", new BigInteger("9007199254740993"));
@@ -104,8 +117,6 @@ class DDMcpFunctionContractTest {
         arguments.put("nested", Map.of("items", Arrays.asList(null, true, "text", new BigInteger("9223372036854775808"))));
         var limits = new DDMcpFunctionCall.Limits(UUID.randomUUID(), UUID.randomUUID(), 10);
         var call = new DDMcpFunctionCall("database_query", arguments, limits);
-        var legacy = new DDMcpFunctionCall("database_query", arguments);
-        Assertions.assertNull(gson.fromJson(gson.toJson(legacy), DDMcpFunctionCall.class).limits());
         var decoded = gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class);
         Assertions.assertEquals(limits, decoded.limits());
         Assertions.assertEquals(call.functionId(), decoded.functionId());
