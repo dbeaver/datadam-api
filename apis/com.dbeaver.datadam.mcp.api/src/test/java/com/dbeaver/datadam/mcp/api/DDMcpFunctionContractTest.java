@@ -154,6 +154,18 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void preservesAccessDenialWithoutReclassifyingToolResults() {
+        var denied = DDMcpFunctionResult.accessDenied("MCP limit reached");
+        var payload = gson.toJsonTree(denied);
+        Assertions.assertEquals(JsonParser.parseString("""
+            {"value":{"mcpErrorCode":"ACCESS_DENIED","message":"MCP limit reached"},"error":true}
+            """), payload);
+        Assertions.assertEquals("MCP limit reached", gson.fromJson(payload, DDMcpFunctionResult.class).accessDeniedMessage());
+        Assertions.assertNull(new DDMcpFunctionResult(denied.value(), false).accessDeniedMessage());
+        Assertions.assertNull(new DDMcpFunctionResult(Map.of("message", "MCP limit reached"), true).accessDeniedMessage());
+    }
+
+    @Test
     void preservesExecutionFailureAndStructuredResult() {
         var result = new DDMcpFunctionResult(Map.of("message", "Permission denied", "rows", List.of()), true);
         Assertions.assertEquals(result, gson.fromJson(gson.toJson(result), DDMcpFunctionResult.class));
