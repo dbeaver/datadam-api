@@ -111,11 +111,12 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
-    void legacyReadersIgnoreCallerMetadataAndLimits() {
+    void legacyReadersIgnoreCallerMetadata() {
         var context = new DDMcpRequestContext(UUID.randomUUID().toString(), UUID.randomUUID(), "127.0.0.1",
-            UUID.randomUUID(), new DDMcpRequestContext.Limits(2), "Example", "user@example.test");
+            UUID.randomUUID(), "Example", "user@example.test");
         var call = new DDMcpFunctionCall("listProjects", Map.of(), context);
         var payload = gson.toJsonTree(call);
+        Assertions.assertFalse(payload.getAsJsonObject().getAsJsonObject("requestContext").has("limits"));
         Assertions.assertEquals(call, gson.fromJson(payload, DDMcpFunctionCall.class));
         Assertions.assertEquals(new LegacyCall("listProjects", Map.of()), gson.fromJson(payload, LegacyCall.class));
     }
@@ -124,7 +125,7 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
-    void readsCallerMetadataWithoutAccountOrLimits() {
+    void readsCallerMetadataWithoutAccount() {
         var userId = UUID.randomUUID();
         var call = gson.fromJson("""
             {"functionId":"listProjects","arguments":{},"requestContext":{"clientId":"client","userId":"%s","clientAddress":"127.0.0.1"}}
@@ -139,8 +140,7 @@ class DDMcpFunctionContractTest {
         arguments.put("amount", new BigDecimal("0.1234567890123456789"));
         arguments.put("value", null);
         arguments.put("nested", Map.of("items", Arrays.asList(null, true, "text", new BigInteger("9223372036854775808"))));
-        var context = new DDMcpRequestContext("client", UUID.randomUUID(), "127.0.0.1", UUID.randomUUID(),
-            new DDMcpRequestContext.Limits(10));
+        var context = new DDMcpRequestContext("client", UUID.randomUUID(), "127.0.0.1", UUID.randomUUID());
         var call = new DDMcpFunctionCall("database_query", arguments, context);
         var decoded = gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class);
         Assertions.assertEquals(context, decoded.requestContext());

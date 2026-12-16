@@ -31,7 +31,6 @@ public record DDMcpRequestContext(
     @NotNull UUID userId,
     @Nullable String clientAddress,
     @Nullable UUID accountId,
-    @Nullable Limits limits,
     @Nullable String clientName,
     @Nullable String username
 ) {
@@ -39,27 +38,20 @@ public record DDMcpRequestContext(
         @Nullable String clientId,
         @NotNull UUID userId,
         @Nullable String clientAddress,
-        @Nullable UUID accountId,
-        @Nullable Limits limits
+        @Nullable UUID accountId
     ) {
-        this(clientId, userId, clientAddress, accountId, limits, null, null);
+        this(clientId, userId, clientAddress, accountId, null, null);
     }
 
     public DDMcpRequestContext(@Nullable String clientId, @NotNull UUID userId, @Nullable String clientAddress) {
-        this(clientId, userId, clientAddress, null, null);
+        this(clientId, userId, clientAddress, null);
     }
 
     @NotNull
     public static DDMcpRequestContext forAccount(
         @NotNull UUID accountId,
-        @NotNull UUID userId,
-        @Nullable Integer connectionsPerHour
+        @NotNull UUID userId
     ) {
-        return new DDMcpRequestContext(null, userId, null, accountId,
-            connectionsPerHour == null ? null : new Limits(connectionsPerHour));
-    }
-
-    /** Distinct project/datasource pairs per caller and account in a rolling hour. */
-    public record Limits(@Nullable Integer connectionsPerHour) {
+        return new DDMcpRequestContext(null, userId, null, accountId);
     }
 }
