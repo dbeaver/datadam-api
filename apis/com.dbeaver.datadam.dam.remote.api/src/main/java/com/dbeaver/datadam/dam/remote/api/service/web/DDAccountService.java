@@ -16,9 +16,11 @@
  */
 package com.dbeaver.datadam.dam.remote.api.service.web;
 
+import com.dbeaver.datadam.api.base.DDProtocolVersion;
 import com.dbeaver.datadam.api.base.DDRemoteService;
 import com.dbeaver.datadam.dam.remote.api.exception.DDRemoteDamException;
 import com.dbeaver.datadam.dam.remote.api.model.DDAccountInfo;
+import org.jkiss.api.ApiVersion;
 import org.jkiss.code.NotNull;
 
 import java.util.List;
@@ -26,9 +28,11 @@ import java.util.List;
 public interface DDAccountService extends DDRemoteService {
     String SERVICE_ID = "datadam.account";
 
+    @ApiVersion(version = DDProtocolVersion.BASELINE)
     @NotNull
     DDAccountInfo getAccountInfo() throws DDRemoteDamException;
 
+    @ApiVersion(version = DDProtocolVersion.BASELINE)
     @NotNull
     List<String> getPermissions() throws DDRemoteDamException;
 }

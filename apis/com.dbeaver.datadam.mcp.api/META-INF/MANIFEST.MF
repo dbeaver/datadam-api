@@ -4,7 +4,7 @@ Bundle-Vendor: DBeaver Corp
 Bundle-Name: DataDam MCP API
 Bundle-SymbolicName: com.dbeaver.datadam.mcp.api
 Bundle-Version: 0.0.19.qualifier
-Bundle-RequiredExecutionEnvironment: JavaSE-21
+Bundle-RequiredExecutionEnvironment: JavaSE-25
 Export-Package: com.dbeaver.datadam.mcp.api.exception,
  com.dbeaver.datadam.mcp.api.model,
  com.dbeaver.datadam.mcp.api.service.desktop

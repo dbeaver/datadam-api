@@ -4,7 +4,7 @@ Bundle-Vendor: DBeaver Corp
 Bundle-Name: DataDam Remote DAM API
 Bundle-SymbolicName: com.dbeaver.datadam.dam.remote.api
 Bundle-Version: 0.0.19.qualifier
-Bundle-RequiredExecutionEnvironment: JavaSE-21
+Bundle-RequiredExecutionEnvironment: JavaSE-25
 Export-Package: com.dbeaver.datadam.dam.remote.api,
  com.dbeaver.datadam.dam.remote.api.exception,
  com.dbeaver.datadam.dam.remote.api.model,

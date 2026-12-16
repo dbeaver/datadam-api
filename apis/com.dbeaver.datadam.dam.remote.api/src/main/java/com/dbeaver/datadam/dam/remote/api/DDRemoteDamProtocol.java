@@ -52,6 +52,7 @@ public final class DDRemoteDamProtocol {
     public static final int RESUME_REJECTED = 4410;
     public static final int RESUME_EXPIRED = 4411;
     public static final int DAM_REGISTRATION_REJECTED = 4412;
+    public static final int PROTOCOL_VERSION_UNSUPPORTED = 4413;
 
     private static final String FIELD_TOPIC = "topic";
     private static final String FIELD_TYPE = "type";
@@ -62,6 +63,7 @@ public final class DDRemoteDamProtocol {
     private static final String FIELD_CLIENT_DAM_ID = "clientDamId";
     private static final String FIELD_PRODUCT = "product";
     private static final String FIELD_VERSION = "version";
+    private static final String FIELD_PROTOCOL_VERSION = "protocolVersion";
     private static final String FIELD_SUGGESTED_NAME = "suggestedName";
     private static final String FIELD_DAM_SESSION_ID = "damSessionId";
     private static final String FIELD_DAM_SECRET = "damSecret";
@@ -148,6 +150,9 @@ public final class DDRemoteDamProtocol {
         payload.addProperty(FIELD_CLIENT_DAM_ID, hello.clientDamId());
         payload.addProperty(FIELD_PRODUCT, hello.product());
         payload.addProperty(FIELD_VERSION, hello.version());
+        if (hello.protocolVersion() != null) {
+            payload.addProperty(FIELD_PROTOCOL_VERSION, hello.protocolVersion());
+        }
         if (hello.suggestedName() != null) {
             payload.addProperty(FIELD_SUGGESTED_NAME, hello.suggestedName());
         }
@@ -207,7 +212,9 @@ public final class DDRemoteDamProtocol {
             readString(payload, FIELD_PRODUCT),
             readString(payload, FIELD_VERSION),
             payload.has(FIELD_SUGGESTED_NAME) && !payload.get(FIELD_SUGGESTED_NAME).isJsonNull()
-                ? readString(payload, FIELD_SUGGESTED_NAME) : null
+                ? readString(payload, FIELD_SUGGESTED_NAME) : null,
+            payload.has(FIELD_PROTOCOL_VERSION) && !payload.get(FIELD_PROTOCOL_VERSION).isJsonNull()
+                ? readString(payload, FIELD_PROTOCOL_VERSION) : null
         );
     }
 

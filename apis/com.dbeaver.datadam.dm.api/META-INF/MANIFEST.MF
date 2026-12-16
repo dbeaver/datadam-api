@@ -5,7 +5,7 @@ Bundle-Name: DataDam Deployment Manager API
 Bundle-SymbolicName: com.dbeaver.datadam.dm.api
 Bundle-Version: 0.0.19.qualifier
 Bundle-Release-Date: 20231225
-Bundle-RequiredExecutionEnvironment: JavaSE-21
+Bundle-RequiredExecutionEnvironment: JavaSE-25
 Export-Package: com.dbeaver.datadam.dm.api.model,
  com.dbeaver.datadam.dm.api.service
 Bundle-ActivationPolicy: lazy

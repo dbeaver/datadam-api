@@ -78,6 +78,20 @@ class DDRemoteDamProtocolTest {
     }
 
     @Test
+    void registrationCarriesTheProtocolVersionIndependentlyOfTheProductVersion() {
+        var hello = new DDRemoteDamHandshakeRequest(
+            "deployment", "run", "workspace", "client", "DBeaver", "product-build", null, "26.3.1");
+        String encoded = DDRemoteDamProtocol.encodeHandshakeRequest(hello);
+        assertEquals(hello, DDRemoteDamProtocol.decodeHandshakeRequest(encoded));
+
+        JsonObject payload = JsonParser.parseString(encoded).getAsJsonObject();
+        payload.getAsJsonObject("payload").remove("protocolVersion");
+        assertNull(DDRemoteDamProtocol.decodeHandshakeRequest(payload.toString()).protocolVersion());
+        payload.getAsJsonObject("payload").addProperty("protocolVersion", "26.3.1-SNAPSHOT");
+        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeRequest(payload.toString()));
+    }
+
+    @Test
     void decodesSessionRequestsIntoTypedRecords() {
         assertEquals(new DDRemoteDamAuthenticationRequest("renewed-token"),
             DDRemoteDamProtocol.decodeSessionRequest(DDRemoteDamProtocol.encodeAuthenticationRequest("renewed-token")));

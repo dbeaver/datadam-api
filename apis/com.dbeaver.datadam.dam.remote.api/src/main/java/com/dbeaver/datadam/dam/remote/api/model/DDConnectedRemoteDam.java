@@ -36,7 +36,8 @@ public record DDConnectedRemoteDam(
     @Nullable OffsetDateTime lastDisconnectedAt,
     @Nullable String clientDamId,
     @NotNull List<String> remoteAddresses,
-    @Nullable String damName
+    @Nullable String damName,
+    @Nullable String damDescription
 ) {
     public DDConnectedRemoteDam {
         applications = List.copyOf(applications);
