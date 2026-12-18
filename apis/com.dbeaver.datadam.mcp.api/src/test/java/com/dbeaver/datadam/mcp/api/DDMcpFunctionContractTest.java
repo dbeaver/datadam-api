@@ -186,18 +186,29 @@ class DDMcpFunctionContractTest {
 
     @Test
     void preservesDiscoveryResultFieldNamesAndTypedRoundTrips() {
-        var projects = new DDMcpListProjectsResult(List.of(new DDMcpProject("project-1", "Project", null)));
+        var projects = new DDMcpListProjectsResult(List.of(new DDMcpProject("project-1", "Project", null)), 2);
         Assertions.assertEquals(JsonParser.parseString("""
-            {"projects":[{"id":"project-1","name":"Project","description":null}]}
+            {"projects":[{"id":"project-1","name":"Project","description":null}],"lockedProjects":2}
             """), gson.toJsonTree(projects));
         Assertions.assertEquals(projects, gson.fromJson(gson.toJson(projects), DDMcpListProjectsResult.class));
 
         var datasources = new DDMcpListDatasourcesResult(List.of(
-            new DDMcpDatasource("connection-1", "Connection", "project-1", "Project", "PostgreSQL", true)));
+            new DDMcpDatasource("connection-1", "Connection", "project-1", "Project", "PostgreSQL", true)), 2);
         Assertions.assertEquals(JsonParser.parseString("""
             {"datasources":[{"datasourceId":"connection-1","name":"Connection","projectId":"project-1",
-            "projectName":"Project","databaseType":"PostgreSQL","requiresManualConnection":true}]}
+            "projectName":"Project","databaseType":"PostgreSQL","requiresManualConnection":true}],"lockedProjects":2}
             """), gson.toJsonTree(datasources));
         Assertions.assertEquals(datasources, gson.fromJson(gson.toJson(datasources), DDMcpListDatasourcesResult.class));
+    }
+
+    @Test
+    void defaultsLockedProjectsToZeroForLegacyDiscoveryResults() {
+        var projects = gson.fromJson("{\"projects\":[]}", DDMcpListProjectsResult.class);
+        Assertions.assertEquals(new DDMcpListProjectsResult(List.of()), projects);
+        Assertions.assertEquals(JsonParser.parseString("{\"projects\":[],\"lockedProjects\":0}"), gson.toJsonTree(projects));
+
+        var datasources = gson.fromJson("{\"datasources\":[]}", DDMcpListDatasourcesResult.class);
+        Assertions.assertEquals(new DDMcpListDatasourcesResult(List.of()), datasources);
+        Assertions.assertEquals(JsonParser.parseString("{\"datasources\":[],\"lockedProjects\":0}"), gson.toJsonTree(datasources));
     }
 }
