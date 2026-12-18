@@ -195,8 +195,8 @@ class DDMcpFunctionContractTest {
         var datasources = new DDMcpListDatasourcesResult(List.of(
             new DDMcpDatasource("connection-1", "Connection", "project-1", "Project", "PostgreSQL", true)));
         Assertions.assertEquals(JsonParser.parseString("""
-            {"datasources":[{"id":"connection-1","name":"Connection","project_id":"project-1",
-            "project_name":"Project","database_type":"PostgreSQL","requires_manual_connection":true}]}
+            {"datasources":[{"datasourceId":"connection-1","name":"Connection","projectId":"project-1",
+            "projectName":"Project","databaseType":"PostgreSQL","requiresManualConnection":true}]}
             """), gson.toJsonTree(datasources));
         Assertions.assertEquals(datasources, gson.fromJson(gson.toJson(datasources), DDMcpListDatasourcesResult.class));
     }
