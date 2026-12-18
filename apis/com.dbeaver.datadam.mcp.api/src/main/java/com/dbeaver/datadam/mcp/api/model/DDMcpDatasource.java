@@ -16,7 +16,6 @@
  */
 package com.dbeaver.datadam.mcp.api.model;
 
-import com.google.gson.annotations.SerializedName;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -24,8 +23,8 @@ public record DDMcpDatasource(
     @NotNull String datasourceId,
     @NotNull String name,
     @NotNull String projectId,
-    @SerializedName("project_name") @NotNull String projectName,
-    @SerializedName("database_type") @Nullable String databaseType,
-    @SerializedName("requires_manual_connection") boolean requiresManualConnection
+    @NotNull String projectName,
+    @Nullable String databaseType,
+    boolean requiresManualConnection
 ) {
 }
