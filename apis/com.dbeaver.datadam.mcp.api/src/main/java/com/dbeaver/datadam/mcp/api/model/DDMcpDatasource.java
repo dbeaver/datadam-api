@@ -21,9 +21,9 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 public record DDMcpDatasource(
-    @NotNull String id,
+    @NotNull String datasourceId,
     @NotNull String name,
-    @SerializedName("project_id") @NotNull String projectId,
+    @NotNull String projectId,
     @SerializedName("project_name") @NotNull String projectName,
     @SerializedName("database_type") @Nullable String databaseType,
     @SerializedName("requires_manual_connection") boolean requiresManualConnection
