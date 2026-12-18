@@ -13,13 +13,13 @@ The WebSocket wire version identifies the format of a connection, not the client
 
 | Format | `hello` and `resume` | `ready` | Application messages |
 | --- | --- | --- | --- |
-| V1 (Desktop 26.3.1) | No `wireVersion` | No `wireVersion` | JSON only; request and reply carry `replyTo`, and the reply has its own topic. |
+| V1 (Desktop 26.3.1) | No `wireVersion` or integer `1` | No `wireVersion` | JSON only; request and reply carry `replyTo`, and the reply has its own topic. |
 | V2 (streaming) | Integer `wireVersion: 2` | Integer `wireVersion: 2` | Direct RPC replies and binary streams. |
 
-The streaming codec currently accepts only V2 (`DDRemoteDamProtocol.WIRE_VERSION`). The server closes a connection with
-code `4413` (`PROTOCOL_VERSION_UNSUPPORTED`) before registration or resume if the wire version is missing or incompatible.
+At `hello` or `resume`, the server selects V1 for an omitted `wireVersion` or explicit integer `1`, and selects V2
+for integer `2` (`DDRemoteDamProtocol.WIRE_VERSION`). Any other explicit value closes the connection with code `4413`
+(`PROTOCOL_VERSION_UNSUPPORTED`) before registration or resume. The selection applies to that WebSocket only.
 Streaming Desktop requires `2` in `ready`. Application messages do not repeat the wire version.
-When V1 support is enabled, an omitted wire version or explicit integer `1` will select the 26.3.1 format.
 
 V1 replies use `datadam.reply.v1.<sha256>.<replyTo>`, where `<sha256>` is the lowercase hexadecimal SHA-256 of the
 UTF-8 bytes of the request topic. The old and new request/reply envelopes both use `datadam.requestreply.v1`;
@@ -42,13 +42,15 @@ Setting keys are declared in `DDRemoteDamSettingKeys`. Settings reads and writes
 DBeaver sends `hello` to start a session, `resume` to reconnect to a session,
 and `authenticate` to renew the access token on an open connection. The server replies to `hello` or `resume` with
 `ready`. Messages have `type` and an object `payload`. Topic messages also carry `topic` and may use any nonblank type,
-including the control type names. Direct application messages omit `topic` and cannot use a control type name.
+including the control type names. Only V2 supports direct application messages: they omit `topic` and cannot use a
+control type name.
 
 DBeaver includes the permanent `damSecret` in `hello` and reuses it for the same Dam in subsequent `hello` and `resume`
 requests. `DDRemoteDamSecret` represents 32 random bytes encoded as canonical unpadded URL-safe Base64.
 `encodeHandshakeRequest(metadata, damSecret)` adds the credential to `hello`, and `decodeRegistrationRequest` returns
-`DDRemoteDamRegistrationRequest.Hello` for that frame. The metadata-only encoder and registration decoder still accept
-versioned frames without `damSecret`; `decodeHandshakeRequest` returns only metadata regardless of the credential field.
+`DDRemoteDamRegistrationRequest.Hello` for that V2 frame. The server uses `negotiateRegistration` to obtain the wire
+version and the decoded request together. The metadata-only encoder and registration decoder still support frames
+without `damSecret`; `decodeHandshakeRequest` returns only metadata regardless of the credential field.
 The server requires the credential and uses the authenticated account and user to find the caller's Dam.
 An existing registration requires the same credential. `ready` never includes a secret.
 

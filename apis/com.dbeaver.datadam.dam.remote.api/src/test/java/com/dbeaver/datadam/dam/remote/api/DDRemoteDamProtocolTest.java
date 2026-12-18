@@ -245,6 +245,38 @@ class DDRemoteDamProtocolTest {
     }
 
     @Test
+    void negotiatesBothWireFormatsOnOpenAndResume() {
+        var metadata = new DDRemoteDamHandshakeRequest(
+            "deployment", "run", "workspace", "desktop", "DBeaver", "product-build", null, "26.3.1");
+        var secret = new DDRemoteDamSecret("A".repeat(43));
+        String hello = DDRemoteDamProtocol.encodeHandshakeRequest(metadata, secret);
+        String resume = DDRemoteDamProtocol.encodeReconnectRequest(new DDRemoteDamRegistrationRequest.Resume("session", secret));
+        for (String frame : List.of(hello, resume)) {
+            var request = DDRemoteDamProtocol.decodeRegistrationRequest(frame);
+            assertEquals(new DDRemoteDamProtocol.NegotiatedRegistration(DDRemoteDamProtocol.WireVersion.V2, request),
+                DDRemoteDamProtocol.negotiateRegistration(frame));
+            for (String version : new String[] {null, "1"}) {
+                assertEquals(new DDRemoteDamProtocol.NegotiatedRegistration(DDRemoteDamProtocol.WireVersion.V1, request),
+                    DDRemoteDamProtocol.negotiateRegistration(withWireVersion(frame, version)));
+            }
+            for (String version : List.of("null", "0", "3", "\"1\"", "\"2\"", "1.0", "2.0", "4294967298")) {
+                assertThrows(DDRemoteDamProtocol.VersionMismatchException.class,
+                    () -> DDRemoteDamProtocol.negotiateRegistration(withWireVersion(frame, version)));
+            }
+        }
+    }
+
+    @Test
+    void v1ReadyOmitsTheWireVersionButKeepsTheOtherFields() {
+        var ready = new DDRemoteDamHandshakeResponse("session", DDRemoteDamSettings.EMPTY, true, ACCOUNT_ID);
+        var expected = JsonParser.parseString(withWireVersion(DDRemoteDamProtocol.encodeHandshakeResponse(ready), null));
+        String encoded = DDRemoteDamProtocol.encodeV1HandshakeResponse(ready);
+
+        assertEquals(expected, JsonParser.parseString(encoded));
+        assertThrows(DDRemoteDamProtocol.VersionMismatchException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(encoded));
+    }
+
+    @Test
     void rejectsMalformedDamSecretsWhenDecodingRegistrationRequests() {
         var metadata = new DDRemoteDamHandshakeRequest("deployment", "run", "workspace", "desktop", "DBeaver", "1");
         var resume = new DDRemoteDamRegistrationRequest.Resume("session-1", new DDRemoteDamSecret("A".repeat(43)));
