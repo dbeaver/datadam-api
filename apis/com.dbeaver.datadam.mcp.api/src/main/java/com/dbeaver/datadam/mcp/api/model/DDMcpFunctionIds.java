@@ -17,9 +17,7 @@
 package com.dbeaver.datadam.mcp.api.model;
 
 public final class DDMcpFunctionIds {
-    public static final String LIST_DAMS = "list_dams";
-    public static final String LIST_DAM_TOOLS = "list_dam_tools";
-    public static final String CALL_DAM_TOOL = "call_dam_tool";
+    public static final String LIST_DAMS = "listDams";
     public static final String LIST_PROJECTS = "listProjects";
     public static final String LIST_DATASOURCES = "listDatasources";
 
