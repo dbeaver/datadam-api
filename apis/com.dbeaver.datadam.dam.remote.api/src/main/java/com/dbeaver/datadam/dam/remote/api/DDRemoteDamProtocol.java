@@ -46,7 +46,7 @@ public final class DDRemoteDamProtocol {
     private static final Gson GSON = new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
     private static final TypeToken<Map<String, Object>> PAYLOAD_TYPE = new TypeToken<>() { };
     public static final String WEBSOCKET_PATH = "/ws";
-    public static final int WIRE_VERSION = 1;
+    public static final int WIRE_VERSION = 2;
     public static final String TYPE_HANDSHAKE_REQUEST = "hello";
     public static final String TYPE_HANDSHAKE_RESPONSE = "ready";
     public static final String TYPE_AUTHENTICATION_REQUEST = "authenticate";

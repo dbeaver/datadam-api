@@ -9,10 +9,22 @@ See [Messaging](MESSAGING.md) for the neutral request/reply and typed RPC contra
 
 ## Session identity and handshake
 
-On `/ws`, `hello` and `resume` carry the integer `wireVersion: 1` (`DDRemoteDamProtocol.WIRE_VERSION`)
-in their payload. The server confirms it in `ready`. A missing or incompatible wire version closes the upgraded
-socket with code `4413` (`PROTOCOL_VERSION_UNSUPPORTED`) before registration or resume. Desktop does not accept `ready`
-without the expected wire version. Application messages do not repeat it.
+The WebSocket wire version identifies the format of a connection, not the client's release.
+
+| Format | `hello` and `resume` | `ready` | Application messages |
+| --- | --- | --- | --- |
+| V1 (Desktop 26.3.1) | No `wireVersion` | No `wireVersion` | JSON only; request and reply carry `replyTo`, and the reply has its own topic. |
+| V2 (streaming) | Integer `wireVersion: 2` | Integer `wireVersion: 2` | Direct RPC replies and binary streams. |
+
+The streaming codec currently accepts only V2 (`DDRemoteDamProtocol.WIRE_VERSION`). The server closes a connection with
+code `4413` (`PROTOCOL_VERSION_UNSUPPORTED`) before registration or resume if the wire version is missing or incompatible.
+Streaming Desktop requires `2` in `ready`. Application messages do not repeat the wire version.
+When V1 support is enabled, an omitted wire version or explicit integer `1` will select the 26.3.1 format.
+
+V1 replies use `datadam.reply.v1.<sha256>.<replyTo>`, where `<sha256>` is the lowercase hexadecimal SHA-256 of the
+UTF-8 bytes of the request topic. The old and new request/reply envelopes both use `datadam.requestreply.v1`;
+that message type does not determine the WebSocket wire version. Earlier experimental streaming builds that announced
+`wireVersion: 1` are not compatible with V1.
 
 `DDRemoteDamHandshakeRequest` holds `hello` metadata: `appDeploymentId`, `appInstanceId`, `workspaceId`,
 `clientDamId`, `product`, and the product `version`, in that constructor order. All six fields are mandatory.
@@ -84,7 +96,7 @@ WebSocket and sends `resume` (`DDRemoteDamRegistrationRequest.Resume`) with thes
 
 | Field | Meaning |
 | --- | --- |
-| `wireVersion` | WebSocket frame format version offered for the new connection. |
+| `wireVersion` | WebSocket frame format offered for the new connection (required for V2). |
 | `damSessionId` | The ID returned in the initial `ready`. |
 | `damSecret` | The permanent credential sent in `hello`. |
 
@@ -209,7 +221,7 @@ it the decoded controls and chunks, and call `reset` when the connection is lost
 The bytes travel over the same connection, one chunk per request of the receiver. The receiver keeps eight requests
 ahead (`WINDOW`), so the speed does not depend on one round trip per chunk, and a stream of any size needs no more
 than eight chunks of memory. A published source that was never requested may be dropped after a while. The format is
-part of protocol `v1` and is encoded by `DDRemoteDamStreamProtocol`. Each JSON control omits `topic` and carries
+part of wire format V2 and is encoded by `DDRemoteDamStreamProtocol`. Each JSON control omits `topic` and carries
 `streamId` (a UUID) in `payload`.
 
 | Type | Sent by | Meaning |

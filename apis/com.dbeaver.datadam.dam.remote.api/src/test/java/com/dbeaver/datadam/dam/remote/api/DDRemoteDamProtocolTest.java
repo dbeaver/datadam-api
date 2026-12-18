@@ -31,6 +31,7 @@ import com.dbeaver.datadam.dam.remote.api.service.desktop.DDSharedProjectEventsS
 import com.dbeaver.datadam.dam.remote.api.service.web.DDGatewayKeyService;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.junit.jupiter.api.Test;
@@ -187,7 +188,7 @@ class DDRemoteDamProtocolTest {
         assertEquals(2, envelope.size());
         var payload = envelope.getAsJsonObject("payload");
         assertEquals(7, payload.size());
-        assertEquals(DDRemoteDamProtocol.WIRE_VERSION, payload.get(WIRE_VERSION_FIELD).getAsInt());
+        assertEquals(new JsonPrimitive(2), payload.get(WIRE_VERSION_FIELD));
         assertEquals(hello.version(), payload.get("version").getAsString());
         assertEquals("workspace-1", envelope.getAsJsonObject("payload").get("workspaceId").getAsString());
         assertEquals("client-dam_1", envelope.getAsJsonObject("payload").get("clientDamId").getAsString());
@@ -210,10 +211,10 @@ class DDRemoteDamProtocolTest {
         assertEquals(damSecret.value(), helloPayload.get("damSecret").getAsString());
         var resumePayload = JsonParser.parseString(encodedResume).getAsJsonObject().getAsJsonObject("payload");
         assertEquals(Set.of("damSessionId", "damSecret", WIRE_VERSION_FIELD), resumePayload.keySet());
-        assertEquals(DDRemoteDamProtocol.WIRE_VERSION, resumePayload.get(WIRE_VERSION_FIELD).getAsInt());
+        assertEquals(new JsonPrimitive(2), resumePayload.get(WIRE_VERSION_FIELD));
         var readyPayload = JsonParser.parseString(encodedReady).getAsJsonObject().getAsJsonObject("payload");
         assertEquals(Set.of("damSessionId", "settings", "authenticationRefresh", "accountId", WIRE_VERSION_FIELD), readyPayload.keySet());
-        assertEquals(DDRemoteDamProtocol.WIRE_VERSION, readyPayload.get(WIRE_VERSION_FIELD).getAsInt());
+        assertEquals(new JsonPrimitive(2), readyPayload.get(WIRE_VERSION_FIELD));
         assertEquals(metadata, DDRemoteDamProtocol.decodeRegistrationRequest(DDRemoteDamProtocol.encodeHandshakeRequest(metadata)));
         assertEquals(hello, DDRemoteDamProtocol.decodeRegistrationRequest(encodedHello));
         assertEquals(resume, DDRemoteDamProtocol.decodeRegistrationRequest(encodedResume));
@@ -233,7 +234,7 @@ class DDRemoteDamProtocolTest {
         String hello = DDRemoteDamProtocol.encodeHandshakeRequest(metadata, secret);
         String resume = DDRemoteDamProtocol.encodeReconnectRequest(new DDRemoteDamRegistrationRequest.Resume("session", secret));
         String ready = readyFrame().toString();
-        for (String version : new String[] {null, "null", "2", "\"1\"", "1.0", "4294967297"}) {
+        for (String version : new String[] {null, "null", "1", "3", "\"2\"", "2.0", "4294967298"}) {
             assertThrows(DDRemoteDamProtocol.VersionMismatchException.class,
                 () -> DDRemoteDamProtocol.decodeRegistrationRequest(withWireVersion(hello, version)));
             assertThrows(DDRemoteDamProtocol.VersionMismatchException.class,
