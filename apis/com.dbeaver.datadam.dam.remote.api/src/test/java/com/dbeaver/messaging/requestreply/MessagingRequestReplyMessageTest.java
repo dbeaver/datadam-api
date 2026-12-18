@@ -30,15 +30,13 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 @Timeout(10)
 class MessagingRequestReplyMessageTest {
     private static final UUID REQUEST_ID = UUID.randomUUID();
-    private static final UUID ENDPOINT_ID = UUID.randomUUID();
 
     @Test
     void preservesTheOpaquePayloadAndCorrelationWhenCreatingReplies() {
         Object payload = new Object();
-        MessagingRequestReplyMessage<Object> request = MessagingRequestReplyMessage.request(REQUEST_ID, ENDPOINT_ID, payload);
+        MessagingRequestReplyMessage<Object> request = MessagingRequestReplyMessage.request(REQUEST_ID, payload);
 
         assertEquals(REQUEST_ID, request.requestId());
-        assertEquals(ENDPOINT_ID, request.replyTo());
         assertEquals(MessagingRequestReplyMessage.Type.REQUEST, request.type());
         assertSame(payload, request.payload());
         assertNull(request.error());
@@ -47,7 +45,6 @@ class MessagingRequestReplyMessageTest {
         MessagingRequestReplyMessage<Object> response = request.response(result);
 
         assertEquals(REQUEST_ID, response.requestId());
-        assertEquals(ENDPOINT_ID, response.replyTo());
         assertEquals(MessagingRequestReplyMessage.Type.RESPONSE, response.type());
         assertSame(result, response.payload());
         assertNull(response.error());
@@ -57,10 +54,9 @@ class MessagingRequestReplyMessageTest {
     @Test
     void permitsANullResponseWithoutTurningItIntoAnError() {
         MessagingRequestReplyMessage<String> response =
-            MessagingRequestReplyMessage.request(REQUEST_ID, ENDPOINT_ID, "request").response(null);
+            MessagingRequestReplyMessage.request(REQUEST_ID, "request").response(null);
 
         assertEquals(REQUEST_ID, response.requestId());
-        assertEquals(ENDPOINT_ID, response.replyTo());
         assertEquals(MessagingRequestReplyMessage.Type.RESPONSE, response.type());
         assertNull(response.payload());
         assertNull(response.error());
@@ -68,12 +64,11 @@ class MessagingRequestReplyMessageTest {
 
     @Test
     void exposesOnlyTheErrorCodeAndOriginalCorrelationInFailures() {
-        var request = MessagingRequestReplyMessage.request(REQUEST_ID, ENDPOINT_ID, "private request");
+        var request = MessagingRequestReplyMessage.request(REQUEST_ID, "private request");
         for (MessagingRequestReplyMessage.Error error : MessagingRequestReplyMessage.Error.values()) {
             MessagingRequestReplyMessage<String> failure = request.failure(error);
 
             assertEquals(REQUEST_ID, failure.requestId());
-            assertEquals(ENDPOINT_ID, failure.replyTo());
             assertEquals(MessagingRequestReplyMessage.Type.ERROR, failure.type());
             assertEquals(error, failure.error());
             assertNull(failure.payload());
@@ -83,40 +78,38 @@ class MessagingRequestReplyMessageTest {
     @Test
     void rejectsMissingCorrelationAndType() {
         assertThrows(NullPointerException.class,
-            () -> new MessagingRequestReplyMessage<>(null, ENDPOINT_ID, MessagingRequestReplyMessage.Type.RESPONSE, null, null));
+            () -> new MessagingRequestReplyMessage<>(null, MessagingRequestReplyMessage.Type.RESPONSE, null, null));
         assertThrows(NullPointerException.class,
-            () -> new MessagingRequestReplyMessage<>(REQUEST_ID, null, MessagingRequestReplyMessage.Type.RESPONSE, null, null));
-        assertThrows(NullPointerException.class,
-            () -> new MessagingRequestReplyMessage<>(REQUEST_ID, ENDPOINT_ID, null, null, null));
-        assertThrows(NullPointerException.class, () -> MessagingRequestReplyMessage.request(REQUEST_ID, ENDPOINT_ID, null));
+            () -> new MessagingRequestReplyMessage<>(REQUEST_ID, null, null, null));
+        assertThrows(NullPointerException.class, () -> MessagingRequestReplyMessage.request(REQUEST_ID, null));
     }
 
     @Test
     void rejectsMalformedPayloadAndErrorCombinations() {
         assertThrows(IllegalArgumentException.class,
-            () -> new MessagingRequestReplyMessage<>(REQUEST_ID, ENDPOINT_ID, MessagingRequestReplyMessage.Type.REQUEST, null, null));
+            () -> new MessagingRequestReplyMessage<>(REQUEST_ID, MessagingRequestReplyMessage.Type.REQUEST, null, null));
         assertThrows(IllegalArgumentException.class,
-            () -> new MessagingRequestReplyMessage<>(REQUEST_ID, ENDPOINT_ID, MessagingRequestReplyMessage.Type.ERROR, null, null));
+            () -> new MessagingRequestReplyMessage<>(REQUEST_ID, MessagingRequestReplyMessage.Type.ERROR, null, null));
         for (MessagingRequestReplyMessage.Error error : MessagingRequestReplyMessage.Error.values()) {
             assertThrows(IllegalArgumentException.class,
                 () -> new MessagingRequestReplyMessage<>(
-                    REQUEST_ID, ENDPOINT_ID, MessagingRequestReplyMessage.Type.REQUEST, "request", error));
+                    REQUEST_ID, MessagingRequestReplyMessage.Type.REQUEST, "request", error));
             assertThrows(IllegalArgumentException.class,
-                () -> new MessagingRequestReplyMessage<>(REQUEST_ID, ENDPOINT_ID, MessagingRequestReplyMessage.Type.REQUEST, null, error));
-            assertThrows(IllegalArgumentException.class,
-                () -> new MessagingRequestReplyMessage<>(
-                    REQUEST_ID, ENDPOINT_ID, MessagingRequestReplyMessage.Type.RESPONSE, "response", error));
-            assertThrows(IllegalArgumentException.class,
-                () -> new MessagingRequestReplyMessage<>(REQUEST_ID, ENDPOINT_ID, MessagingRequestReplyMessage.Type.RESPONSE, null, error));
+                () -> new MessagingRequestReplyMessage<>(REQUEST_ID, MessagingRequestReplyMessage.Type.REQUEST, null, error));
             assertThrows(IllegalArgumentException.class,
                 () -> new MessagingRequestReplyMessage<>(
-                    REQUEST_ID, ENDPOINT_ID, MessagingRequestReplyMessage.Type.ERROR, "private payload", error));
+                    REQUEST_ID, MessagingRequestReplyMessage.Type.RESPONSE, "response", error));
+            assertThrows(IllegalArgumentException.class,
+                () -> new MessagingRequestReplyMessage<>(REQUEST_ID, MessagingRequestReplyMessage.Type.RESPONSE, null, error));
+            assertThrows(IllegalArgumentException.class,
+                () -> new MessagingRequestReplyMessage<>(
+                    REQUEST_ID, MessagingRequestReplyMessage.Type.ERROR, "private payload", error));
         }
     }
 
     @Test
     void onlyAllowsRequestsToProduceReplies() {
-        var request = MessagingRequestReplyMessage.request(REQUEST_ID, ENDPOINT_ID, "request");
+        var request = MessagingRequestReplyMessage.request(REQUEST_ID, "request");
         assertThrows(NullPointerException.class, () -> request.failure(null));
         for (MessagingRequestReplyMessage<String> reply : List.of(
             request.response("response"), request.response(null), request.failure(MessagingRequestReplyMessage.Error.NO_HANDLER)

@@ -20,6 +20,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.util.Objects;
+import java.util.UUID;
 
 public class MessagingRequestReplyException extends Exception {
     public enum Reason {
@@ -29,21 +30,44 @@ public class MessagingRequestReplyException extends Exception {
     private final Reason reason;
     @Nullable
     private final MessagingRequestReplyMessage.Error remoteError;
+    @Nullable
+    private final UUID requestId;
 
     public MessagingRequestReplyException(@NotNull Reason reason) {
         this(reason, null);
     }
 
     public MessagingRequestReplyException(@NotNull Reason reason, @Nullable Throwable cause) {
-        super(message(Objects.requireNonNull(reason)), cause);
-        this.reason = reason;
-        this.remoteError = null;
+        this(reason, cause, null);
     }
 
     public MessagingRequestReplyException(@NotNull MessagingRequestReplyMessage.Error remoteError) {
-        super("Remote request failed: " + Objects.requireNonNull(remoteError));
-        this.reason = Reason.REMOTE_ERROR;
+        this(remoteError, null);
+    }
+
+    MessagingRequestReplyException(@NotNull Reason reason, @Nullable Throwable cause, @Nullable UUID requestId) {
+        this(reason, null, cause, requestId);
+    }
+
+    MessagingRequestReplyException(@NotNull MessagingRequestReplyMessage.Error remoteError, @Nullable UUID requestId) {
+        this(Reason.REMOTE_ERROR, Objects.requireNonNull(remoteError), null, requestId);
+    }
+
+    private MessagingRequestReplyException(
+        @NotNull Reason reason,
+        @Nullable MessagingRequestReplyMessage.Error remoteError,
+        @Nullable Throwable cause,
+        @Nullable UUID requestId
+    ) {
+        super(remoteError == null ? message(Objects.requireNonNull(reason)) : "Remote request failed: " + remoteError, cause);
+        this.reason = reason;
         this.remoteError = remoteError;
+        this.requestId = requestId;
+    }
+
+    @NotNull
+    MessagingRequestReplyException forRequest(@NotNull UUID requestId) {
+        return new MessagingRequestReplyException(reason, remoteError, this, requestId);
     }
 
     @NotNull
@@ -54,6 +78,11 @@ public class MessagingRequestReplyException extends Exception {
     @Nullable
     public MessagingRequestReplyMessage.Error remoteError() {
         return remoteError;
+    }
+
+    @Nullable
+    public UUID requestId() {
+        return requestId;
     }
 
     @NotNull

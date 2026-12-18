@@ -20,8 +20,24 @@ import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamSessionInfo;
 import org.jkiss.code.NotNull;
 
+import java.util.concurrent.CompletionStage;
+
 /** Receives topic messages with their source session. */
 @FunctionalInterface
 public interface DDRemoteDamMessageListener {
     void onMessage(@NotNull DDRemoteDamSessionInfo session, @NotNull DDRemoteDamMessage message);
+
+    default void onMessage(
+        @NotNull DDRemoteDamSessionInfo session,
+        @NotNull DDRemoteDamMessage message,
+        @NotNull ReplySender replySender
+    ) {
+        onMessage(session, message);
+    }
+
+    @FunctionalInterface
+    interface ReplySender {
+        @NotNull
+        CompletionStage<Void> send(@NotNull DDRemoteDamMessage message);
+    }
 }

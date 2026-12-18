@@ -39,12 +39,11 @@ import java.util.logging.Logger;
 public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
     private static final Logger log = Logger.getLogger(MessagingRequestReplyEndpoint.class.getName());
     private final Object lock = new Object();
-    private final UUID endpointId = UUID.randomUUID();
     private final MessagingRequestReplyTransport<P> transport;
     private final MessagingRequestReplyOptions options;
     private final LongSupplier nanoTime;
     private final Map<UUID, Pending> pending = new HashMap<>();
-    private final Map<RequestKey, Incoming> incoming = new HashMap<>();
+    private final Map<UUID, Incoming> incoming = new HashMap<>();
     private final MessagingSubscription subscription;
     @Nullable
     private HandlerRegistration handler;
@@ -59,10 +58,18 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         this.transport = Objects.requireNonNull(transport);
         this.options = Objects.requireNonNull(options);
         this.nanoTime = Objects.requireNonNull(nanoTime);
-        this.subscription = Objects.requireNonNull(transport.subscribe(endpointId, new MessagingRequestReplyTransport.Listener<>() {
+        this.subscription = Objects.requireNonNull(transport.subscribe(new MessagingRequestReplyTransport.Listener<>() {
             @Override
             public void onMessage(@NotNull MessagingRequestReplyMessage<P> message) {
-                receive(message);
+                receive(message, transport::send);
+            }
+
+            @Override
+            public void onRequest(
+                @NotNull MessagingRequestReplyMessage<P> request,
+                @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender
+            ) {
+                receive(request, replySender);
             }
 
             @Override
@@ -105,24 +112,12 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         long traceStarted = log.isLoggable(Level.FINE) ? System.nanoTime() : 0;
         String outcome = "success";
         try {
-            synchronized (lock) {
-                if (closed) {
-                    throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.CLOSED);
-                }
-                if (pending.size() >= options.maxPendingRequests()) {
-                    throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.OVERLOADED);
-                }
-                pending.put(requestId, call);
-            }
-            if (call.remaining() <= 0) {
-                fail(requestId, call, new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT));
-            } else {
-                sendRequest(requestId, payload, call);
-            }
+            registerPending(requestId, call);
+            sendRequest(requestId, payload, call);
             try {
                 return call.result.get(Math.max(0, call.remaining()), TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
-                fail(requestId, call, new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT));
+                fail(requestId, call, new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT, null, requestId));
                 return call.result.get();
             }
         } catch (ExecutionException e) {
@@ -131,7 +126,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                 throw failure;
             }
             outcome = MessagingRequestReplyException.Reason.SEND_FAILED.name();
-            throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.SEND_FAILED, e.getCause());
+            throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.SEND_FAILED, e.getCause(), requestId);
         } catch (MessagingRequestReplyException e) {
             outcome = e.reason().name();
             throw e;
@@ -161,31 +156,50 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         }
     }
 
+    private void registerPending(@NotNull UUID requestId, @NotNull Pending call) throws MessagingRequestReplyException {
+        synchronized (lock) {
+            if (closed) {
+                throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.CLOSED, null, requestId);
+            }
+            if (pending.size() >= options.maxPendingRequests()) {
+                throw new MessagingRequestReplyException(MessagingRequestReplyException.Reason.OVERLOADED, null, requestId);
+            }
+            pending.put(requestId, call);
+        }
+    }
+
     private void sendRequest(@NotNull UUID requestId, @NotNull P payload, @NotNull Pending call) {
+        long remaining = call.remaining();
+        if (remaining <= 0) {
+            fail(requestId, call, new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT, null, requestId));
+            return;
+        }
         synchronized (lock) {
             if (pending.get(requestId) != call) {
                 return;
             }
         }
         try {
-            transport.send(MessagingRequestReplyMessage.request(requestId, endpointId, payload)).whenComplete((ignored, error) -> {
-                if (error != null) {
-                    fail(requestId, call, sendFailure(error));
-                }
-            });
+            transport.sendRequest(MessagingRequestReplyMessage.request(requestId, payload), Duration.ofNanos(remaining))
+                .whenComplete((ignored, error) -> {
+                    if (error != null) {
+                        fail(requestId, call, sendFailure(requestId, error));
+                    }
+                });
         } catch (RuntimeException e) {
-            fail(requestId, call, sendFailure(e));
+            fail(requestId, call, sendFailure(requestId, e));
         }
     }
 
     @NotNull
-    private static MessagingRequestReplyException sendFailure(@NotNull Throwable error) {
+    private static MessagingRequestReplyException sendFailure(@NotNull UUID requestId, @NotNull Throwable error) {
         Throwable cause = error;
         while ((cause instanceof CompletionException || cause instanceof ExecutionException) && cause.getCause() != null) {
             cause = cause.getCause();
         }
         return cause instanceof MessagingRequestReplyException failure
-            ? failure : new MessagingRequestReplyException(MessagingRequestReplyException.Reason.SEND_FAILED, error);
+            ? failure.forRequest(requestId)
+            : new MessagingRequestReplyException(MessagingRequestReplyException.Reason.SEND_FAILED, error, requestId);
     }
 
     private void fail(
@@ -200,44 +214,51 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         }
     }
 
-    private void receive(@NotNull MessagingRequestReplyMessage<P> message) {
+    private void receive(
+        @NotNull MessagingRequestReplyMessage<P> message,
+        @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender
+    ) {
         if (message.type() == MessagingRequestReplyMessage.Type.REQUEST) {
-            accept(message);
+            accept(message, replySender);
             return;
         }
         synchronized (lock) {
-            if (!closed && endpointId.equals(message.replyTo())) {
+            if (!closed) {
                 Pending call = pending.remove(message.requestId());
                 if (call != null) {
                     if (call.remaining() <= 0) {
                         call.result.completeExceptionally(
-                            new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT));
+                            new MessagingRequestReplyException(MessagingRequestReplyException.Reason.TIMEOUT, null, message.requestId()));
                     } else if (message.type() == MessagingRequestReplyMessage.Type.RESPONSE) {
                         call.result.complete(message.payload());
                     } else {
-                        call.result.completeExceptionally(new MessagingRequestReplyException(Objects.requireNonNull(message.error())));
+                        call.result.completeExceptionally(
+                            new MessagingRequestReplyException(Objects.requireNonNull(message.error()), message.requestId()));
                     }
                 }
             }
         }
     }
 
-    private void accept(@NotNull MessagingRequestReplyMessage<P> message) {
+    private void accept(
+        @NotNull MessagingRequestReplyMessage<P> message,
+        @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender
+    ) {
         Incoming accepted = null;
         MessagingRequestReplyMessage.Error rejection = MessagingRequestReplyMessage.Error.OVERLOADED;
         synchronized (lock) {
             if (closed) {
                 return;
             }
-            RequestKey key = new RequestKey(message.replyTo(), message.requestId());
-            if (incoming.containsKey(key)) {
+            UUID requestId = message.requestId();
+            if (incoming.containsKey(requestId)) {
                 return;
             }
             if (handler == null) {
                 rejection = MessagingRequestReplyMessage.Error.NO_HANDLER;
             } else if (incoming.size() < options.maxConcurrentHandlers()) {
-                accepted = new Incoming(key, message, handler.requestHandler, generation);
-                incoming.put(key, accepted);
+                accepted = new Incoming(message, handler.requestHandler, replySender, generation);
+                incoming.put(requestId, accepted);
             }
         }
         if (accepted != null) {
@@ -247,22 +268,25 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
             } catch (RejectedExecutionException e) {
                 accepted.task.cancel(false);
                 synchronized (lock) {
-                    incoming.remove(accepted.key, accepted);
+                    incoming.remove(message.requestId(), accepted);
                 }
             }
         }
-        sendReply(message.failure(rejection));
+        sendReply(message.failure(rejection), replySender);
     }
 
-    private void sendReply(@NotNull MessagingRequestReplyMessage<P> message) {
+    private void sendReply(
+        @NotNull MessagingRequestReplyMessage<P> message,
+        @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender
+    ) {
         try {
-            transport.send(message).whenComplete((ignored, error) -> {
+            replySender.send(message).whenComplete((ignored, error) -> {
                 if (error != null) {
-                    log.log(Level.FINE, "Reply could not be sent");
+                    log.log(Level.FINE, "Reply for request {0} could not be sent", message.requestId());
                 }
             });
         } catch (RuntimeException e) {
-            log.log(Level.FINE, "Reply could not be sent");
+            log.log(Level.FINE, "Reply for request {0} could not be sent", message.requestId());
         }
     }
 
@@ -277,7 +301,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
     }
 
     private void failPending(@NotNull MessagingRequestReplyException.Reason reason) {
-        pending.values().forEach(call -> call.result.completeExceptionally(new MessagingRequestReplyException(reason)));
+        pending.forEach((requestId, call) -> call.result.completeExceptionally(new MessagingRequestReplyException(reason, null, requestId)));
         pending.clear();
     }
 
@@ -297,14 +321,10 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         subscription.close();
     }
 
-    private record RequestKey(@NotNull UUID replyTo, @NotNull UUID requestId) {
-    }
-
     private final class Pending {
         private final long started;
         private final long nanos;
         private final CompletableFuture<P> result = new CompletableFuture<>();
-
         private Pending(long started, long nanos) {
             this.started = started;
             this.nanos = nanos;
@@ -333,21 +353,21 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
     }
 
     private final class Incoming implements Runnable {
-        private final RequestKey key;
         private final MessagingRequestReplyMessage<P> message;
         private final MessagingRequestHandler<P> requestHandler;
+        private final MessagingRequestReplyTransport.ReplySender<P> replySender;
         private final long acceptedGeneration;
         private final FutureTask<Void> task;
 
         private Incoming(
-            @NotNull RequestKey key,
             @NotNull MessagingRequestReplyMessage<P> message,
             @NotNull MessagingRequestHandler<P> requestHandler,
+            @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender,
             long acceptedGeneration
         ) {
-            this.key = key;
             this.message = message;
             this.requestHandler = requestHandler;
+            this.replySender = replySender;
             this.acceptedGeneration = acceptedGeneration;
             this.task = new FutureTask<>(() -> {
                 process();
@@ -361,7 +381,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                 task.run();
             } finally {
                 synchronized (lock) {
-                    incoming.remove(key, this);
+                    incoming.remove(message.requestId(), this);
                 }
             }
         }
@@ -380,9 +400,9 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                 if (closed || acceptedGeneration != generation) {
                     return;
                 }
-                incoming.remove(key, this);
+                incoming.remove(message.requestId(), this);
             }
-            sendReply(reply);
+            sendReply(reply, replySender);
         }
     }
 }

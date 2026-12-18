@@ -17,6 +17,8 @@
 package com.dbeaver.datadam.dam.remote.api.rpc;
 
 import com.dbeaver.messaging.rpc.MessagingRpcCodec;
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamRefs;
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreams;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import com.google.gson.ToNumberPolicy;
@@ -27,11 +29,13 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Type;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.Objects;
+import java.util.UUID;
 
 public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> {
     private static final TypeAdapter<LocalDateTime> LOCAL_DATE_TIME = new TypeAdapter<LocalDateTime>() {
@@ -69,13 +73,36 @@ public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> 
     }.nullSafe();
 
     private final Gson gson;
+    @Nullable
+    private final DDRemoteDamStreams streams;
 
     public DDRemoteDamGsonRpcCodec(@NotNull Gson gson) {
-        this.gson = Objects.requireNonNull(gson).newBuilder()
-            .registerTypeAdapter(LocalDateTime.class, LOCAL_DATE_TIME)
-            .registerTypeAdapter(OffsetDateTime.class, OFFSET_DATE_TIME)
-            .serializeNulls()
-            .setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
+        this.gson = configure(gson);
+        this.streams = null;
+    }
+
+    public DDRemoteDamGsonRpcCodec(@NotNull Gson gson, @NotNull DDRemoteDamStreams streams) {
+        this.streams = streams;
+        this.gson = configure(Objects.requireNonNull(gson).newBuilder()
+            .registerTypeHierarchyAdapter(InputStream.class, new TypeAdapter<InputStream>() {
+                @Override
+                public void write(@NotNull JsonWriter out, @NotNull InputStream value) throws IOException {
+                    out.beginObject().name(DDRemoteDamStreamRefs.FIELD).value(streams.publish(value).toString()).endObject();
+                }
+
+                @Override
+                @NotNull
+                public InputStream read(@NotNull JsonReader in) throws IOException {
+                    in.beginObject();
+                    if (!DDRemoteDamStreamRefs.FIELD.equals(in.nextName())) {
+                        throw new JsonParseException("Invalid RPC stream reference");
+                    }
+                    UUID streamId = UUID.fromString(in.nextString());
+                    in.endObject();
+                    return streams.open(streamId);
+                }
+            }.nullSafe())
+            .create());
     }
 
     @Override
@@ -88,5 +115,21 @@ public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> 
     @Nullable
     public Object decode(@Nullable Object payload, @NotNull Type type) {
         return gson.fromJson(gson.toJsonTree(payload), Objects.requireNonNull(type));
+    }
+
+    @Override
+    public void release(@Nullable Object payload, @NotNull Type type) {
+        if (streams != null) {
+            DDRemoteDamStreamRefs.find(payload).forEach(streams::discard);
+        }
+    }
+
+    @NotNull
+    private static Gson configure(@NotNull Gson gson) {
+        return Objects.requireNonNull(gson).newBuilder()
+            .registerTypeAdapter(LocalDateTime.class, LOCAL_DATE_TIME)
+            .registerTypeAdapter(OffsetDateTime.class, OFFSET_DATE_TIME)
+            .serializeNulls()
+            .setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
     }
 }

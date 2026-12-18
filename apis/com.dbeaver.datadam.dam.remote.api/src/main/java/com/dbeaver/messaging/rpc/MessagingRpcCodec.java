@@ -28,4 +28,8 @@ public interface MessagingRpcCodec<P> {
 
     @Nullable
     Object decode(@Nullable P payload, @NotNull Type type) throws Exception;
+
+    default void release(@Nullable P payload, @NotNull Type type) {
+        // do nothing
+    }
 }

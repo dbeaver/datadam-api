@@ -20,6 +20,7 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 public record DDRemoteDamSessionInfo(
@@ -27,14 +28,27 @@ public record DDRemoteDamSessionInfo(
     @NotNull String appInstanceId,
     @NotNull String damSessionId,
     @NotNull DDRemoteDamSettings settings,
-    @NotNull UUID accountId
+    @NotNull UUID accountId,
+    @Nullable UUID userId,
+    @NotNull Set<String> permissions
 ) {
     public DDRemoteDamSessionInfo {
         Objects.requireNonNull(settings);
         Objects.requireNonNull(accountId);
+        permissions = Set.copyOf(permissions);
         DDRemoteDamMessage.requireText(appDeploymentId, "appDeploymentId");
         DDRemoteDamMessage.requireText(appInstanceId, "appInstanceId");
         DDRemoteDamMessage.requireText(damSessionId, "damSessionId");
+    }
+
+    public DDRemoteDamSessionInfo(
+        @NotNull String appDeploymentId,
+        @NotNull String appInstanceId,
+        @NotNull String damSessionId,
+        @NotNull DDRemoteDamSettings settings,
+        @NotNull UUID accountId
+    ) {
+        this(appDeploymentId, appInstanceId, damSessionId, settings, accountId, null, Set.of());
     }
 
     public boolean isSameSession(@Nullable DDRemoteDamSessionInfo other) {
