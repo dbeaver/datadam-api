@@ -16,14 +16,13 @@
  */
 package com.dbeaver.datadam.mcp.api.model;
 
-import com.google.gson.annotations.SerializedName;
 import org.jkiss.code.NotNull;
 
 import java.util.List;
 
 public record DDMcpListDatasourcesResult(
     @NotNull List<DDMcpDatasource> datasources,
-    @SerializedName("locked_projects") int lockedProjects
+    int lockedProjects
 ) {
     public DDMcpListDatasourcesResult(@NotNull List<DDMcpDatasource> datasources) {
         this(datasources, 0);
