@@ -19,6 +19,7 @@ package com.dbeaver.datadam.mcp.api.service.desktop;
 import com.dbeaver.datadam.api.base.DDProtocolVersion;
 import com.dbeaver.datadam.api.base.DDRemoteService;
 import com.dbeaver.datadam.mcp.api.exception.DDMcpFunctionException;
+import com.dbeaver.datadam.mcp.api.model.DDMcpDatabaseAuthentication;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionCall;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionDescriptor;
 import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionErrorCode;
@@ -66,4 +67,11 @@ public interface DDMcpFunctionService extends DDRemoteService {
     @ApiVersion(version = DDProtocolVersion.BASELINE)
     @NotNull
     DDMcpFunctionResult callFunction(@NotNull DDMcpFunctionCall call) throws DDMcpFunctionException;
+
+    @NotNull
+    DDMcpFunctionResult callAuthenticatedFunction(@NotNull DDMcpFunctionCall call) throws DDMcpFunctionException;
+
+    @NotNull
+    DDMcpDatabaseAuthentication.Response authenticateDatabase(@NotNull DDMcpDatabaseAuthentication.Request request)
+        throws DDMcpFunctionException;
 }
