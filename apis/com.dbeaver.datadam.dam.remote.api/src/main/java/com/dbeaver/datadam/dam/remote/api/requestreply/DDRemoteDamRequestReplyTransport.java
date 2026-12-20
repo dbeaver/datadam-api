@@ -32,6 +32,7 @@ import com.dbeaver.messaging.requestreply.MessagingSubscription;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -76,6 +77,11 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     public interface TopicSubscriber {
         @NotNull
         DDRemoteDamSubscription subscribe(@NotNull String topic, @NotNull DDRemoteDamMessageListener listener) throws DDRemoteDamException;
+    }
+
+    public interface RequestChannel extends DDRemoteDamChannel {
+        @NotNull
+        CompletionStage<Map<String, Object>> request(@NotNull DDRemoteDamMessage message, @NotNull Duration timeout);
     }
 
     private DDRemoteDamRequestReplyTransport(
@@ -152,6 +158,18 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     @NotNull
     public CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
         return send(message, sender);
+    }
+
+    @Override
+    @NotNull
+    public CompletionStage<Void> sendRequest(
+        @NotNull MessagingRequestReplyMessage<Map<String, Object>> request,
+        @NotNull Duration timeout
+    ) {
+        if (channel instanceof RequestChannel requestChannel) {
+            return exchange(request, message -> requestChannel.request(message, timeout));
+        }
+        return send(request);
     }
 
     @NotNull
