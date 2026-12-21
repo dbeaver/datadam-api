@@ -35,6 +35,7 @@ public interface DDRemoteDamMessageListener {
         onMessage(session, message);
     }
 
+    /** Sends a reply to the source session. */
     @FunctionalInterface
     interface ReplySender {
         default int maxReplyBytes() {

@@ -152,16 +152,16 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
 
     @Override
     @NotNull
-    public CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> message) {
-        return send(message, delegate::send);
-    }
-
-    @Override
-    @NotNull
     public CompletionStage<Void> sendRequest(
         @NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request, @NotNull Duration timeout
     ) {
         return submit(request, () -> delegate.sendRequest(encodeFrame(request), timeout));
+    }
+
+    @Override
+    @NotNull
+    public CompletionStage<Void> send(@NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> message) {
+        return send(message, delegate::send);
     }
 
     @NotNull

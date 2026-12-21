@@ -301,7 +301,8 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
     }
 
     private void failPending(@NotNull MessagingRequestReplyException.Reason reason) {
-        pending.forEach((requestId, call) -> call.result.completeExceptionally(new MessagingRequestReplyException(reason, null, requestId)));
+        pending.forEach((requestId, call) ->
+            call.result.completeExceptionally(new MessagingRequestReplyException(reason, null, requestId)));
         pending.clear();
     }
 
@@ -325,6 +326,7 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         private final long started;
         private final long nanos;
         private final CompletableFuture<P> result = new CompletableFuture<>();
+
         private Pending(long started, long nanos) {
             this.started = started;
             this.nanos = nanos;

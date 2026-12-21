@@ -16,9 +16,9 @@
  */
 package com.dbeaver.datadam.dam.remote.api.rpc;
 
-import com.dbeaver.messaging.rpc.MessagingRpcCodec;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamRefs;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreams;
+import com.dbeaver.messaging.rpc.MessagingRpcCodec;
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
 import com.google.gson.ToNumberPolicy;

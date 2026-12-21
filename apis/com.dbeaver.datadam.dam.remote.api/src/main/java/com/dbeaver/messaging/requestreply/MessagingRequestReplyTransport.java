@@ -38,6 +38,7 @@ public interface MessagingRequestReplyTransport<P> {
         request.run();
     }
 
+    /** Sends a reply to the requesting peer. */
     @FunctionalInterface
     interface ReplySender<P> {
         @NotNull
