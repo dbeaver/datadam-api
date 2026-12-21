@@ -17,6 +17,7 @@
 package com.dbeaver.datadam.dam.remote.api.rpc;
 
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamCaller;
+import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamPayload;
 import com.dbeaver.datadam.dam.remote.api.requestreply.DDRemoteDamRequestReplyTransport;
 import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamChannel;
@@ -230,6 +231,14 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
             return "<invalid>";
         }
         return operation;
+    }
+
+    @NotNull
+    public static DDRemoteDamMessage replyTooLarge(@NotNull DDRemoteDamMessage request) {
+        String message = "The RPC response exceeds the message size limit for this connection.";
+        var details = new MessagingRpcExceptionDetails("ResponseTooLarge", message, message, false);
+        return DDRemoteDamRequestReplyTransport.response(request, encode(MessagingRpcMessage.failure(
+            MessagingRpcMessage.Error.CODEC_FAILED, details)));
     }
 
     @NotNull

@@ -37,6 +37,10 @@ public interface DDRemoteDamMessageListener {
 
     @FunctionalInterface
     interface ReplySender {
+        default int maxReplyBytes() {
+            return Integer.MAX_VALUE;
+        }
+
         @NotNull
         CompletionStage<Void> send(@NotNull DDRemoteDamMessage message);
     }

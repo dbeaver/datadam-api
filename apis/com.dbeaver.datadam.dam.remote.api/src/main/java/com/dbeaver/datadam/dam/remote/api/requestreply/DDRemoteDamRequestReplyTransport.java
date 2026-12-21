@@ -223,7 +223,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
         }
         try {
             CompletableFuture<Void> result = new CompletableFuture<>();
-            Objects.requireNonNull(destination.send(encode(message))).whenComplete((ignored, error) -> {
+            Objects.requireNonNull(destination.send(encode(topic, message))).whenComplete((ignored, error) -> {
                 sendBudget.release();
                 if (error == null) {
                     result.complete(null);
@@ -239,7 +239,19 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
     }
 
     @NotNull
-    private DDRemoteDamMessage encode(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
+    public static DDRemoteDamMessage response(@NotNull DDRemoteDamMessage request, @NotNull Map<String, Object> data) {
+        var decoded = decode(request);
+        if (decoded == null || decoded.type() != MessagingRequestReplyMessage.Type.REQUEST) {
+            throw new IllegalArgumentException("Expected a request");
+        }
+        return encode(null, decoded.response(data));
+    }
+
+    @NotNull
+    private static DDRemoteDamMessage encode(
+        @Nullable String topic,
+        @NotNull MessagingRequestReplyMessage<Map<String, Object>> message
+    ) {
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put(FIELD_REQUEST_ID, message.requestId().toString());
         envelope.put(FIELD_TYPE, message.type().name());
