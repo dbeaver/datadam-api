@@ -31,6 +31,9 @@ import com.dbeaver.datadam.dam.remote.api.service.desktop.DDSharedProjectEventsS
 import com.dbeaver.datadam.dam.remote.api.service.web.DDGatewayKeyService;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
@@ -43,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class DDRemoteDamProtocolTest {
     private static final UUID ACCOUNT_ID = UUID.fromString("961f685b-84a7-488e-b649-25604ab160c0");
+    private static final String WIRE_VERSION_FIELD = "wireVersion";
 
     @Test
     void remoteContractsShareServiceAndExceptionBaseTypes() {
@@ -84,11 +88,14 @@ class DDRemoteDamProtocolTest {
         String encoded = DDRemoteDamProtocol.encodeHandshakeRequest(hello);
         assertEquals(hello, DDRemoteDamProtocol.decodeHandshakeRequest(encoded));
 
-        JsonObject payload = JsonParser.parseString(encoded).getAsJsonObject();
-        payload.getAsJsonObject("payload").remove("protocolVersion");
-        assertNull(DDRemoteDamProtocol.decodeHandshakeRequest(payload.toString()).protocolVersion());
-        payload.getAsJsonObject("payload").addProperty("protocolVersion", "26.3.1-SNAPSHOT");
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeRequest(payload.toString()));
+        JsonObject frame = JsonParser.parseString(encoded).getAsJsonObject();
+        JsonObject payload = frame.getAsJsonObject("payload");
+        assertEquals(DDRemoteDamProtocol.WIRE_VERSION, payload.get(WIRE_VERSION_FIELD).getAsInt());
+        assertEquals(hello.protocolVersion(), payload.get("protocolVersion").getAsString());
+        payload.remove("protocolVersion");
+        assertNull(DDRemoteDamProtocol.decodeHandshakeRequest(frame.toString()).protocolVersion());
+        payload.addProperty("protocolVersion", "26.3.1-SNAPSHOT");
+        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeRequest(frame.toString()));
     }
 
     @Test
@@ -160,7 +167,17 @@ class DDRemoteDamProtocolTest {
     }
 
     @Test
-    void roundTripsHandshakeRequestWithoutAccountCredentialsOrProtocolVersion() {
+    void roundTripsDirectApplicationMessagesWithoutATopic() {
+        var message = new DDRemoteDamMessage(null, "test.direct", Map.of("value", "result"));
+        String encoded = DDRemoteDamProtocol.encode(message);
+
+        assertFalse(JsonParser.parseString(encoded).getAsJsonObject().has("topic"));
+        assertEquals(message, DDRemoteDamProtocol.decode(encoded));
+        assertEquals(message, DDRemoteDamProtocol.decodeSessionRequest(encoded));
+    }
+
+    @Test
+    void roundTripsVersionedHelloWithoutAccountCredentials() {
         DDRemoteDamHandshakeRequest hello = new DDRemoteDamHandshakeRequest(
             "DI_remoteDam", "run-1", "workspace-1", "client-dam_1", "DBeaver", "26.2.4");
         String encoded = DDRemoteDamProtocol.encodeHandshakeRequest(hello);
@@ -169,12 +186,14 @@ class DDRemoteDamProtocolTest {
         assertEquals(hello, DDRemoteDamProtocol.decodeHandshakeRequest(encoded));
         assertEquals("hello", envelope.get("type").getAsString());
         assertEquals(2, envelope.size());
-        assertEquals(6, envelope.getAsJsonObject("payload").size());
+        var payload = envelope.getAsJsonObject("payload");
+        assertEquals(7, payload.size());
+        assertEquals(new JsonPrimitive(2), payload.get(WIRE_VERSION_FIELD));
+        assertEquals(hello.version(), payload.get("version").getAsString());
         assertEquals("workspace-1", envelope.getAsJsonObject("payload").get("workspaceId").getAsString());
         assertEquals("client-dam_1", envelope.getAsJsonObject("payload").get("clientDamId").getAsString());
         assertFalse(encoded.contains("accountId"));
         assertFalse(encoded.contains("accessToken"));
-        assertFalse(encoded.contains("protocolVersion"));
     }
 
     @Test
@@ -190,11 +209,12 @@ class DDRemoteDamProtocolTest {
 
         var helloPayload = JsonParser.parseString(encodedHello).getAsJsonObject().getAsJsonObject("payload");
         assertEquals(damSecret.value(), helloPayload.get("damSecret").getAsString());
-        assertEquals(JsonParser.parseString("""
-            {"type":"resume","payload":{"damSessionId":"session-1","damSecret":"%s"}}
-            """.formatted(damSecret.value())), JsonParser.parseString(encodedResume));
+        var resumePayload = JsonParser.parseString(encodedResume).getAsJsonObject().getAsJsonObject("payload");
+        assertEquals(Set.of("damSessionId", "damSecret", WIRE_VERSION_FIELD), resumePayload.keySet());
+        assertEquals(new JsonPrimitive(2), resumePayload.get(WIRE_VERSION_FIELD));
         var readyPayload = JsonParser.parseString(encodedReady).getAsJsonObject().getAsJsonObject("payload");
-        assertEquals(Set.of("damSessionId", "settings", "authenticationRefresh", "accountId"), readyPayload.keySet());
+        assertEquals(Set.of("damSessionId", "settings", "authenticationRefresh", "accountId", WIRE_VERSION_FIELD), readyPayload.keySet());
+        assertEquals(new JsonPrimitive(2), readyPayload.get(WIRE_VERSION_FIELD));
         assertEquals(metadata, DDRemoteDamProtocol.decodeRegistrationRequest(DDRemoteDamProtocol.encodeHandshakeRequest(metadata)));
         assertEquals(hello, DDRemoteDamProtocol.decodeRegistrationRequest(encodedHello));
         assertEquals(resume, DDRemoteDamProtocol.decodeRegistrationRequest(encodedResume));
@@ -204,6 +224,56 @@ class DDRemoteDamProtocolTest {
         assertFalse(damSecret.toString().contains(damSecret.value()));
         assertFalse(hello.toString().contains(damSecret.value()));
         assertFalse(resume.toString().contains(damSecret.value()));
+    }
+
+    @Test
+    void rejectsMissingOrIncompatibleWireVersionsInHelloResumeAndReady() {
+        var metadata = new DDRemoteDamHandshakeRequest(
+            "deployment", "run", "workspace", "desktop", "DBeaver", "product-build", null, "26.3.1");
+        var secret = new DDRemoteDamSecret("A".repeat(43));
+        String hello = DDRemoteDamProtocol.encodeHandshakeRequest(metadata, secret);
+        String resume = DDRemoteDamProtocol.encodeReconnectRequest(new DDRemoteDamRegistrationRequest.Resume("session", secret));
+        String ready = readyFrame().toString();
+        for (String version : new String[] {null, "null", "1", "3", "\"2\"", "2.0", "4294967298"}) {
+            assertThrows(DDRemoteDamProtocol.VersionMismatchException.class,
+                () -> DDRemoteDamProtocol.decodeRegistrationRequest(withWireVersion(hello, version)));
+            assertThrows(DDRemoteDamProtocol.VersionMismatchException.class,
+                () -> DDRemoteDamProtocol.decodeRegistrationRequest(withWireVersion(resume, version)));
+            assertThrows(DDRemoteDamProtocol.VersionMismatchException.class,
+                () -> DDRemoteDamProtocol.decodeHandshakeResponse(withWireVersion(ready, version)));
+        }
+    }
+
+    @Test
+    void negotiatesBothWireFormatsOnOpenAndResume() {
+        var metadata = new DDRemoteDamHandshakeRequest(
+            "deployment", "run", "workspace", "desktop", "DBeaver", "product-build", null, "26.3.1");
+        var secret = new DDRemoteDamSecret("A".repeat(43));
+        String hello = DDRemoteDamProtocol.encodeHandshakeRequest(metadata, secret);
+        String resume = DDRemoteDamProtocol.encodeReconnectRequest(new DDRemoteDamRegistrationRequest.Resume("session", secret));
+        for (String frame : List.of(hello, resume)) {
+            var request = DDRemoteDamProtocol.decodeRegistrationRequest(frame);
+            assertEquals(new DDRemoteDamProtocol.NegotiatedRegistration(DDRemoteDamProtocol.WireVersion.V2, request),
+                DDRemoteDamProtocol.negotiateRegistration(frame));
+            for (String version : new String[] {null, "1"}) {
+                assertEquals(new DDRemoteDamProtocol.NegotiatedRegistration(DDRemoteDamProtocol.WireVersion.V1, request),
+                    DDRemoteDamProtocol.negotiateRegistration(withWireVersion(frame, version)));
+            }
+            for (String version : List.of("null", "0", "3", "\"1\"", "\"2\"", "1.0", "2.0", "4294967298")) {
+                assertThrows(DDRemoteDamProtocol.VersionMismatchException.class,
+                    () -> DDRemoteDamProtocol.negotiateRegistration(withWireVersion(frame, version)));
+            }
+        }
+    }
+
+    @Test
+    void v1ReadyOmitsTheWireVersionButKeepsTheOtherFields() {
+        var ready = new DDRemoteDamHandshakeResponse("session", DDRemoteDamSettings.EMPTY, true, ACCOUNT_ID);
+        var expected = JsonParser.parseString(withWireVersion(DDRemoteDamProtocol.encodeHandshakeResponse(ready), null));
+        String encoded = DDRemoteDamProtocol.encodeV1HandshakeResponse(ready);
+
+        assertEquals(expected, JsonParser.parseString(encoded));
+        assertThrows(DDRemoteDamProtocol.VersionMismatchException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(encoded));
     }
 
     @Test
@@ -298,7 +368,7 @@ class DDRemoteDamProtocolTest {
 
         assertEquals(ready, DDRemoteDamProtocol.decodeHandshakeResponse(encoded));
         assertEquals("ready", envelope.get("type").getAsString());
-        assertEquals(3, envelope.getAsJsonObject("payload").size());
+        assertEquals(4, envelope.getAsJsonObject("payload").size());
     }
 
     @Test
@@ -311,28 +381,31 @@ class DDRemoteDamProtocolTest {
 
         assertThrows(NullPointerException.class, () -> new DDRemoteDamHandshakeResponse(
             "session", DDRemoteDamSettings.EMPTY, true, null));
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(
-            "{\"type\":\"ready\",\"payload\":{\"damSessionId\":\"session\"}}"));
+        var frame = readyFrame();
+        var payload = frame.getAsJsonObject("payload");
+        payload.remove("accountId");
+        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(frame.toString()));
         for (String invalid : List.of("null", "true", "\"\"", "\"not-a-uuid\"")) {
-            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(
-                "{\"type\":\"ready\",\"payload\":{\"damSessionId\":\"session\",\"accountId\":" + invalid + "}}"));
+            payload.add("accountId", JsonParser.parseString(invalid));
+            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(frame.toString()));
         }
     }
 
     @Test
     void missingSettingsDefaultToEmpty() {
-        assertEquals(DDRemoteDamSettings.EMPTY, DDRemoteDamProtocol.decodeHandshakeResponse(
-            "{\"type\":\"ready\",\"payload\":{\"damSessionId\":\"session\",\"accountId\":\"" + ACCOUNT_ID + "\"}}").settings());
+        var frame = readyFrame();
+        frame.getAsJsonObject("payload").remove("settings");
+        assertEquals(DDRemoteDamSettings.EMPTY, DDRemoteDamProtocol.decodeHandshakeResponse(frame.toString()).settings());
         assertFalse(DDRemoteDamSettings.EMPTY.isEnabled(DDRemoteDamSettingKeys.MCP_ENABLED, true, false));
     }
 
     @Test
     void rejectsMalformedInitialSettings() {
+        var frame = readyFrame();
         for (String settings : List.of("null", "[]", "{}", "{\"account\":{},\"dam\":null}",
             "{\"account\":{},\"dam\":{\"feature\":true}}")) {
-            String message = "{\"type\":\"ready\",\"payload\":{\"damSessionId\":\"session\",\"accountId\":\"" + ACCOUNT_ID
-                + "\",\"settings\":" + settings + "}}";
-            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(message));
+            frame.getAsJsonObject("payload").add("settings", JsonParser.parseString(settings));
+            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(frame.toString()));
         }
     }
 
@@ -399,7 +472,7 @@ class DDRemoteDamProtocolTest {
             "", "null", "[]", "true", "42", "{", "{}",
             "{\"topic\":\"projects\",\"type\":\"updated\"}",
             "{\"topic\":\"projects\",\"payload\":{}}",
-            "{\"type\":\"updated\",\"payload\":{}}"
+            "{\"type\":\"updated\"}"
         )) {
             assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decode(message), message);
             assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeSessionRequest(message), message);
@@ -452,13 +525,31 @@ class DDRemoteDamProtocolTest {
 
     @Test
     void rejectsHandshakeResponseWithoutAValidSessionId() {
+        var frame = readyFrame();
+        var payload = frame.getAsJsonObject("payload");
         for (String sessionId : List.of("null", "42", "\" \"", "\"" + "x".repeat(257) + "\"")) {
-            String message = "{\"type\":\"ready\",\"payload\":{\"accountId\":\"" + ACCOUNT_ID
-                + "\",\"damSessionId\":" + sessionId + "}}";
-
-            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(message));
+            payload.add("damSessionId", JsonParser.parseString(sessionId));
+            assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(frame.toString()));
         }
-        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(
-            "{\"type\":\"ready\",\"payload\":{\"accountId\":\"" + ACCOUNT_ID + "\"}}"));
+        payload.remove("damSessionId");
+        assertThrows(IllegalArgumentException.class, () -> DDRemoteDamProtocol.decodeHandshakeResponse(frame.toString()));
+    }
+
+    @NotNull
+    private static JsonObject readyFrame() {
+        var ready = new DDRemoteDamHandshakeResponse("session", DDRemoteDamSettings.EMPTY, false, ACCOUNT_ID);
+        return JsonParser.parseString(DDRemoteDamProtocol.encodeHandshakeResponse(ready)).getAsJsonObject();
+    }
+
+    @NotNull
+    private static String withWireVersion(@NotNull String encoded, @Nullable String version) {
+        var frame = JsonParser.parseString(encoded).getAsJsonObject();
+        var payload = frame.getAsJsonObject("payload");
+        if (version == null) {
+            payload.remove(WIRE_VERSION_FIELD);
+        } else {
+            payload.add(WIRE_VERSION_FIELD, JsonParser.parseString(version));
+        }
+        return frame.toString();
     }
 }

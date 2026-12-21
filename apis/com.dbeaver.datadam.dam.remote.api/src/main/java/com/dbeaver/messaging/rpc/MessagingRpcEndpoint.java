@@ -226,17 +226,34 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             if (Thread.currentThread().isInterrupted()) {
                 throw new MessagingRpcException(MessagingRpcException.Reason.INTERRUPTED);
             }
-            MessagingRpcMessage<P> request;
+            Type[] types = operation.getGenericParameterTypes();
+            List<P> encoded = new ArrayList<>(arguments.length);
             try {
-                Type[] types = operation.getGenericParameterTypes();
-                List<P> encoded = new ArrayList<>(arguments.length);
-                for (int index = 0; index < arguments.length; index++) {
-                    encoded.add(codec.encode(arguments[index], types[index]));
+                MessagingRpcMessage<P> request;
+                try {
+                    for (int index = 0; index < arguments.length; index++) {
+                        encoded.add(codec.encode(arguments[index], types[index]));
+                    }
+                    request = MessagingRpcMessage.request(MessagingRpcContract.operationId(operation), encoded);
+                } catch (Exception e) {
+                    throw codecFailure(e);
                 }
-                request = MessagingRpcMessage.request(MessagingRpcContract.operationId(operation), encoded);
-            } catch (Exception e) {
-                throw codecFailure(e);
+                return exchange(topic, operation, request, codec, timeout);
+            } finally {
+                for (int index = 0; index < encoded.size(); index++) {
+                    codec.release(encoded.get(index), types[index]);
+                }
             }
+        }
+
+        @Nullable
+        private Object exchange(
+            @NotNull Topic topic,
+            @NotNull Method operation,
+            @NotNull MessagingRpcMessage<P> request,
+            @NotNull MessagingRpcCodec<P> codec,
+            @NotNull Duration timeout
+        ) {
             MessagingRpcMessage<P> response;
             try {
                 response = Objects.requireNonNull(topic.requests).request(request, timeout);
@@ -252,15 +269,20 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             if (response.type() == MessagingRpcMessage.Type.ERROR) {
                 throw new MessagingRpcException(Objects.requireNonNull(response.error()), response.exception());
             }
+            return result(operation, response.payload(), codec);
+        }
+
+        @Nullable
+        private Object result(@NotNull Method operation, @Nullable P payload, @NotNull MessagingRpcCodec<P> codec) {
             if (operation.getReturnType() == void.class) {
-                if (response.payload() != null) {
+                if (payload != null) {
                     throw new MessagingRpcException(MessagingRpcException.Reason.INVALID_RESPONSE);
                 }
                 return null;
             }
             Object result;
             try {
-                result = codec.decode(response.payload(), operation.getGenericReturnType());
+                result = codec.decode(payload, operation.getGenericReturnType());
             } catch (Exception e) {
                 throw codecFailure(e);
             }

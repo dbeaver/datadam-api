@@ -20,7 +20,6 @@ import org.jkiss.code.NotNull;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -124,7 +123,7 @@ class MessagingRequestReplyDeadlineTest {
 
         @Override
         @NotNull
-        public MessagingSubscription subscribe(@NotNull UUID endpointId, @NotNull Listener<String> receiver) {
+        public MessagingSubscription subscribe(@NotNull Listener<String> receiver) {
             listener = receiver;
             return () -> { };
         }

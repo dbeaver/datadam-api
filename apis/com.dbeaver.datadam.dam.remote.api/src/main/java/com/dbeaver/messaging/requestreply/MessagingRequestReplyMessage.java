@@ -24,7 +24,6 @@ import java.util.UUID;
 
 public record MessagingRequestReplyMessage<P>(
     @NotNull UUID requestId,
-    @NotNull UUID replyTo,
     @NotNull Type type,
     @Nullable P payload,
     @Nullable Error error
@@ -39,7 +38,6 @@ public record MessagingRequestReplyMessage<P>(
 
     public MessagingRequestReplyMessage {
         Objects.requireNonNull(requestId);
-        Objects.requireNonNull(replyTo);
         Objects.requireNonNull(type);
         if (type == Type.REQUEST && payload == null || type == Type.ERROR && (error == null || payload != null)
             || type != Type.ERROR && error != null) {
@@ -48,20 +46,20 @@ public record MessagingRequestReplyMessage<P>(
     }
 
     @NotNull
-    public static <P> MessagingRequestReplyMessage<P> request(@NotNull UUID requestId, @NotNull UUID replyTo, @NotNull P payload) {
-        return new MessagingRequestReplyMessage<>(requestId, replyTo, Type.REQUEST, Objects.requireNonNull(payload), null);
+    public static <P> MessagingRequestReplyMessage<P> request(@NotNull UUID requestId, @NotNull P payload) {
+        return new MessagingRequestReplyMessage<>(requestId, Type.REQUEST, Objects.requireNonNull(payload), null);
     }
 
     @NotNull
     public MessagingRequestReplyMessage<P> response(@Nullable P result) {
         requireRequest();
-        return new MessagingRequestReplyMessage<>(requestId, replyTo, Type.RESPONSE, result, null);
+        return new MessagingRequestReplyMessage<>(requestId, Type.RESPONSE, result, null);
     }
 
     @NotNull
     public MessagingRequestReplyMessage<P> failure(@NotNull Error reason) {
         requireRequest();
-        return new MessagingRequestReplyMessage<>(requestId, replyTo, Type.ERROR, null, Objects.requireNonNull(reason));
+        return new MessagingRequestReplyMessage<>(requestId, Type.ERROR, null, Objects.requireNonNull(reason));
     }
 
     private void requireRequest() {

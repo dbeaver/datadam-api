@@ -37,7 +37,6 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
@@ -106,6 +105,23 @@ public class MessagingRpcEndpointTest extends MessagingRpcTestSupport {
         }
         assertEquals(2, leftTransport.subscriptionCloses.get());
         assertEquals(2, rightTransport.subscriptionCloses.get());
+    }
+
+    @Test
+    void releasesEncodedArgumentsOnceTheCallHasFailed() throws Exception {
+        var clientTransport = new MemoryTransport();
+        var serverTransport = new MemoryTransport();
+        var clientCodec = new TestCodec();
+        connect(clientTransport, serverTransport);
+        try (var client = MessagingRpcEndpoint.open(clientTransport, OPTIONS);
+             var server = MessagingRpcEndpoint.open(serverTransport, OPTIONS);
+             var service = server.register("echo", EchoService.class, value -> {
+                 throw new IllegalStateException("failed");
+             }, new TestCodec())) {
+            remoteFailure(MessagingRpcMessage.Error.HANDLER_FAILED,
+                () -> client.proxy("echo", EchoService.class, clientCodec).echo("value"));
+        }
+        assertEquals(List.of("value"), clientCodec.released);
     }
 
     @Test
@@ -650,13 +666,19 @@ public class MessagingRpcEndpointTest extends MessagingRpcTestSupport {
                 for (Throwable error : List.of(expected, new CompletionException(new ExecutionException(expected)))) {
                     transport.sender = request -> CompletableFuture.failedFuture(error);
 
-                    assertSame(expected, failure(mapping.getValue(), () -> proxy.echo("asynchronous failure")).getCause());
+                    var actual = assertInstanceOf(MessagingRequestReplyException.class,
+                        failure(mapping.getValue(), () -> proxy.echo("asynchronous failure")).getCause());
+                    assertSame(expected, actual.getCause());
+                    assertEquals(transport.next().requestId(), actual.requestId());
                 }
                 transport.sender = request -> {
                     throw new CompletionException(expected);
                 };
-                assertSame(expected, failure(mapping.getValue(), () -> proxy.echo("synchronous failure")).getCause());
-                assertEquals(3, transport.sent.size());
+                var actual = assertInstanceOf(MessagingRequestReplyException.class,
+                    failure(mapping.getValue(), () -> proxy.echo("synchronous failure")).getCause());
+                assertSame(expected, actual.getCause());
+                assertEquals(transport.next().requestId(), actual.requestId());
+                assertTrue(transport.sent.isEmpty());
             }
         }
     }
@@ -868,7 +890,6 @@ public class MessagingRpcEndpointTest extends MessagingRpcTestSupport {
             @NotNull
             @Override
             public MessagingSubscription subscribe(
-                @NotNull UUID endpointId,
                 @NotNull Listener<MessagingRpcMessage<Object>> listener
             ) throws MessagingRequestReplyException {
                 throw expected;

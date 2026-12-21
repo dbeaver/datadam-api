@@ -412,15 +412,12 @@ class DDRemoteDamRpcTransportTest {
     void preservesCorrelationOuterTypesAndBothErrorNamespaces() throws Exception {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
-        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(endpoint, new JsonPrimitive("argument"));
-        try (var subscription = adapter.subscribe(endpoint, received)) {
-            Assertions.assertEquals(endpoint, delegate.endpoint);
+        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(new JsonPrimitive("argument"));
+        try (var subscription = adapter.subscribe(received)) {
             adapter.send(request).toCompletableFuture().join();
             MessagingRequestReplyMessage<Map<String, Object>> sent = delegate.sent.getLast();
             Assertions.assertEquals(request.requestId(), sent.requestId());
-            Assertions.assertEquals(request.replyTo(), sent.replyTo());
             Assertions.assertEquals(MessagingRequestReplyMessage.Type.REQUEST, sent.type());
             Assertions.assertEquals("dbeaver.rpc.v2", Objects.requireNonNull(sent.payload()).get("protocol"));
             JsonObject expectedRequest = requestEnvelope();
@@ -443,7 +440,6 @@ class DDRemoteDamRpcTransportTest {
                 adapter.send(failure).toCompletableFuture().join();
                 MessagingRequestReplyMessage<Map<String, Object>> wire = delegate.sent.getLast();
                 Assertions.assertEquals(request.requestId(), wire.requestId());
-                Assertions.assertEquals(request.replyTo(), wire.replyTo());
                 Assertions.assertEquals(MessagingRequestReplyMessage.Type.RESPONSE, wire.type());
                 Assertions.assertNull(wire.error());
                 Assertions.assertFalse(Objects.requireNonNull(wire.payload()).containsKey("data"));
@@ -474,15 +470,14 @@ class DDRemoteDamRpcTransportTest {
     void roundTripsStructuredDiagnosticsAndExplicitNullMessagesWithoutChangingOuterFrames() throws Exception {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
-        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(endpoint, null);
+        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(null);
         List<MessagingRpcExceptionDetails> diagnostics = List.of(
             new MessagingRpcExceptionDetails("application.Failure", "quoted \"message\"\n雪😀", "trace\r\n\t\0\\雪😀", false),
             new MessagingRpcExceptionDetails("application.Failure", null, "", false),
             new MessagingRpcExceptionDetails("application.Failure", "", "bounded trace", true)
         );
-        try (var subscription = adapter.subscribe(endpoint, received)) {
+        try (var subscription = adapter.subscribe(received)) {
             for (MessagingRpcMessage.Error error : MessagingRpcMessage.Error.values()) {
                 for (MessagingRpcExceptionDetails details : diagnostics) {
                     MessagingRequestReplyMessage<MessagingRpcMessage<Object>> failure =
@@ -490,7 +485,6 @@ class DDRemoteDamRpcTransportTest {
                     adapter.send(failure).toCompletableFuture().join();
                     MessagingRequestReplyMessage<Map<String, Object>> wire = delegate.sent.getLast();
                     Assertions.assertEquals(request.requestId(), wire.requestId());
-                    Assertions.assertEquals(request.replyTo(), wire.replyTo());
                     Assertions.assertEquals(MessagingRequestReplyMessage.Type.RESPONSE, wire.type());
                     Assertions.assertNull(wire.error());
                     JsonObject envelope = json(Objects.requireNonNull(wire.payload()));
@@ -503,7 +497,7 @@ class DDRemoteDamRpcTransportTest {
                     exception.addProperty("truncated", details.truncated());
                     expected.add("exception", exception);
                     Assertions.assertEquals(expected, envelope);
-                    delegate.deliver(new MessagingRequestReplyMessage<>(wire.requestId(), wire.replyTo(), wire.type(),
+                    delegate.deliver(new MessagingRequestReplyMessage<>(wire.requestId(), wire.type(),
                         JsonParser.parseString(envelope.toString()).getAsJsonObject(), wire.error()));
                     Assertions.assertEquals(failure, received.messages.getLast());
                 }
@@ -516,10 +510,9 @@ class DDRemoteDamRpcTransportTest {
     void maximumDiagnosticsFitTheFullFramedMessageBudgetUnderEscapingAndUnicode() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRpcTransport adapter = DDRemoteDamRpcTransport.forChannel(channel, "x".repeat(256));
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
-        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(endpoint, null);
-        try (var subscription = adapter.subscribe(endpoint, received)) {
+        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(null);
+        try (var subscription = adapter.subscribe(received)) {
             for (String unit : List.of("\0", "\"\\\n\r\t\b\f\37", "\u2028x\u2029x", "雪", "😀")) {
                 MessagingRpcExceptionDetails details = new MessagingRpcExceptionDetails(
                     unit.repeat(MessagingRpcExceptionDetails.MAX_TYPE_LENGTH / unit.length()),
@@ -534,9 +527,8 @@ class DDRemoteDamRpcTransportTest {
                 DDRemoteDamMessage wire = channel.sent.getLast();
                 Assertions.assertEquals("datadam.requestreply.v1", wire.type());
                 JsonObject outer = json(wire.payload());
-                Assertions.assertEquals(Set.of("requestId", "replyTo", "type", "data"), outer.keySet());
+                Assertions.assertEquals(Set.of("requestId", "type", "data"), outer.keySet());
                 Assertions.assertEquals(request.requestId().toString(), outer.get("requestId").getAsString());
-                Assertions.assertEquals(endpoint.toString(), outer.get("replyTo").getAsString());
                 Assertions.assertEquals("RESPONSE", outer.get("type").getAsString());
                 Assertions.assertEquals("dbeaver.rpc.v2", outer.getAsJsonObject("data").get("protocol").getAsString());
                 String encoded = DDRemoteDamProtocol.encode(wire);
@@ -553,12 +545,11 @@ class DDRemoteDamRpcTransportTest {
     void rejectsMalformedExceptionDetailsInErrorEnvelopes() throws Exception {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
         MessagingRequestReplyMessage<Map<String, Object>> request =
-            MessagingRequestReplyMessage.request(UUID.randomUUID(), endpoint, map(requestEnvelope()));
+            MessagingRequestReplyMessage.request(UUID.randomUUID(), map(requestEnvelope()));
         List<JsonElement> malformed = malformedExceptions();
-        try (var subscription = adapter.subscribe(endpoint, received)) {
+        try (var subscription = adapter.subscribe(received)) {
             for (MessagingRpcMessage.Error error : MessagingRpcMessage.Error.values()) {
                 for (JsonElement details : malformed) {
                     JsonObject envelope = errorEnvelope(error);
@@ -574,15 +565,14 @@ class DDRemoteDamRpcTransportTest {
     void roundTripsZeroSingleAndMultipleArgumentsAsJsonArrays() throws Exception {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
         List<List<JsonElement>> cases = List.of(List.of(), Collections.singletonList(null), List.of(new JsonPrimitive("single")),
             Arrays.asList(new JsonPrimitive("first"), null, new JsonPrimitive(3)),
             List.of(JsonParser.parseString("[1,null,3]"), JsonNull.INSTANCE, JsonParser.parseString("{\"name\":\"record\"}")));
-        try (var subscription = adapter.subscribe(endpoint, received)) {
+        try (var subscription = adapter.subscribe(received)) {
             for (List<JsonElement> arguments : cases) {
                 MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = MessagingRequestReplyMessage.request(
-                    UUID.randomUUID(), endpoint, MessagingRpcMessage.request("apply",
+                    UUID.randomUUID(), MessagingRpcMessage.request("apply",
                         arguments.stream().map(DDRemoteDamRpcTransportTest::plain).toList()));
                 adapter.send(request).toCompletableFuture().join();
                 MessagingRequestReplyMessage<Map<String, Object>> wire = delegate.sent.getLast();
@@ -591,10 +581,9 @@ class DDRemoteDamRpcTransportTest {
                 JsonArray expected = new JsonArray();
                 arguments.forEach(expected::add);
                 Assertions.assertEquals(expected, envelope.get("data"));
-                delegate.deliver(new MessagingRequestReplyMessage<>(wire.requestId(), wire.replyTo(), wire.type(), envelope, wire.error()));
+                delegate.deliver(new MessagingRequestReplyMessage<>(wire.requestId(), wire.type(), envelope, wire.error()));
                 MessagingRequestReplyMessage<MessagingRpcMessage<Object>> decoded = received.messages.getLast();
                 Assertions.assertEquals(request.requestId(), decoded.requestId());
-                Assertions.assertEquals(endpoint, decoded.replyTo());
                 Assertions.assertEquals(MessagingRequestReplyMessage.Type.REQUEST, decoded.type());
                 MessagingRpcMessage<Object> rpc = Objects.requireNonNull(decoded.payload());
                 Assertions.assertEquals(MessagingRpcMessage.Type.REQUEST, rpc.type());
@@ -613,14 +602,13 @@ class DDRemoteDamRpcTransportTest {
     void acceptsArbitraryJsonValuesAndNormalizesEncodedNull() throws Exception {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
         List<JsonElement> values = List.of(JsonParser.parseString("{\"items\":[1,true,null]}"),
             JsonParser.parseString("[\"a\",2,null]"), new JsonPrimitive("text"), new JsonPrimitive(42),
             new JsonPrimitive(true), JsonNull.INSTANCE);
-        try (var subscription = adapter.subscribe(endpoint, received)) {
+        try (var subscription = adapter.subscribe(received)) {
             for (JsonElement value : values) {
-                MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(endpoint, value);
+                MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(value);
                 adapter.send(request).toCompletableFuture().join();
                 MessagingRequestReplyMessage<Map<String, Object>> wire = delegate.sent.getLast();
                 JsonArray arguments = json(Objects.requireNonNull(wire.payload())).getAsJsonArray("data");
@@ -647,15 +635,14 @@ class DDRemoteDamRpcTransportTest {
     void isolatesSnapshotsEvenWhenTheBorrowedDelegateDoesNotCopy() throws Exception {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
-        try (var subscription = adapter.subscribe(endpoint, received)) {
+        try (var subscription = adapter.subscribe(received)) {
             for (MessagingRequestReplyMessage.Type type : List.of(
                 MessagingRequestReplyMessage.Type.REQUEST, MessagingRequestReplyMessage.Type.RESPONSE)) {
                 List<String> items = new ArrayList<>(List.of("original"));
                 Map<String, Object> argument = Map.of("items", items);
                 MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = MessagingRequestReplyMessage.request(
-                    UUID.randomUUID(), endpoint, MessagingRpcMessage.request("apply", List.of(argument)));
+                    UUID.randomUUID(), MessagingRpcMessage.request("apply", List.of(argument)));
                 adapter.send(type == MessagingRequestReplyMessage.Type.REQUEST
                     ? request : request.response(MessagingRpcMessage.response(argument)));
                 Map<String, Object> wire = Objects.requireNonNull(delegate.sent.getLast().payload());
@@ -680,20 +667,19 @@ class DDRemoteDamRpcTransportTest {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
         Received received = new Received();
-        UUID endpoint = UUID.randomUUID();
         MessagingRequestReplyMessage<Map<String, Object>> request =
-            MessagingRequestReplyMessage.request(UUID.randomUUID(), endpoint, map(requestEnvelope()));
+            MessagingRequestReplyMessage.request(UUID.randomUUID(), map(requestEnvelope()));
         List<JsonElement> nonStrings = List.of(new JsonPrimitive(1), new JsonPrimitive(true), JsonNull.INSTANCE,
             new JsonObject(), new JsonArray());
-        try (var subscription = adapter.subscribe(endpoint, received)) {
+        try (var subscription = adapter.subscribe(received)) {
             for (String field : List.of("protocol", "type", "operation")) {
                 JsonObject missing = requestEnvelope();
                 missing.remove(field);
-                delegate.deliver(MessagingRequestReplyMessage.request(request.requestId(), endpoint, missing));
+                delegate.deliver(MessagingRequestReplyMessage.request(request.requestId(), missing));
                 for (JsonElement value : nonStrings) {
                     JsonObject invalid = requestEnvelope();
                     invalid.add(field, value);
-                    delegate.deliver(MessagingRequestReplyMessage.request(request.requestId(), endpoint, invalid));
+                    delegate.deliver(MessagingRequestReplyMessage.request(request.requestId(), invalid));
                 }
             }
             List<Consumer<JsonObject>> malformed = List.of(
@@ -714,18 +700,18 @@ class DDRemoteDamRpcTransportTest {
             for (Consumer<JsonObject> mutation : malformed) {
                 JsonObject invalid = requestEnvelope();
                 mutation.accept(invalid);
-                delegate.deliver(MessagingRequestReplyMessage.request(request.requestId(), endpoint, invalid));
+                delegate.deliver(MessagingRequestReplyMessage.request(request.requestId(), invalid));
             }
             for (JsonElement data : List.of(JsonNull.INSTANCE, new JsonPrimitive("legacy scalar"),
                 new JsonPrimitive("[]"), new JsonPrimitive(1), new JsonPrimitive(true), new JsonObject())) {
                 JsonObject invalid = requestEnvelope();
                 invalid.add("data", data);
-                delegate.deliver(MessagingRequestReplyMessage.request(request.requestId(), endpoint, invalid));
+                delegate.deliver(MessagingRequestReplyMessage.request(request.requestId(), invalid));
             }
             Assertions.assertTrue(received.messages.isEmpty());
             JsonObject boundary = requestEnvelope();
             boundary.addProperty("operation", "x".repeat(1024));
-            delegate.deliver(MessagingRequestReplyMessage.request(request.requestId(), endpoint, boundary));
+            delegate.deliver(MessagingRequestReplyMessage.request(request.requestId(), boundary));
             Assertions.assertEquals(1, received.messages.size());
             MessagingRpcMessage<Object> accepted = Objects.requireNonNull(received.messages.getLast().payload());
             Assertions.assertEquals("x".repeat(1024), accepted.operation());
@@ -739,10 +725,9 @@ class DDRemoteDamRpcTransportTest {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
         Received received = new Received();
-        UUID endpoint = UUID.randomUUID();
         MessagingRequestReplyMessage<Map<String, Object>> request =
-            MessagingRequestReplyMessage.request(UUID.randomUUID(), endpoint, map(requestEnvelope()));
-        try (var subscription = adapter.subscribe(endpoint, received)) {
+            MessagingRequestReplyMessage.request(UUID.randomUUID(), map(requestEnvelope()));
+        try (var subscription = adapter.subscribe(received)) {
             List<Consumer<JsonObject>> malformedResponses = List.of(
                 envelope -> envelope.remove("data"),
                 envelope -> envelope.add("topic", JsonNull.INSTANCE),
@@ -792,10 +777,9 @@ class DDRemoteDamRpcTransportTest {
     void requiresObjectEnvelopesThroughExistingDataDamFraming() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRpcTransport adapter = DDRemoteDamRpcTransport.forChannel(channel, TOPIC);
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
-        try (var subscription = adapter.subscribe(endpoint, received)) {
-            adapter.send(request(endpoint, null)).toCompletableFuture().join();
+        try (var subscription = adapter.subscribe(received)) {
+            adapter.send(request(null)).toCompletableFuture().join();
             DDRemoteDamMessage valid = channel.sent.getLast();
             for (JsonElement value : List.of(new JsonPrimitive("text"), new JsonArray(), JsonNull.INSTANCE)) {
                 JsonObject invalid = json(valid.payload());
@@ -949,9 +933,9 @@ class DDRemoteDamRpcTransportTest {
             JsonObject request = json(left.sent.getFirst().payload());
             JsonObject response = json(right.sent.getFirst().payload());
             Assertions.assertEquals(request.get("requestId"), response.get("requestId"));
-            Assertions.assertEquals(request.get("replyTo"), response.get("replyTo"));
+            Assertions.assertNull(right.sent.getFirst().topic());
             Assertions.assertEquals("datadam.requestreply.v1", right.sent.getFirst().type());
-            Assertions.assertEquals(Set.of("requestId", "replyTo", "type", "data"), response.keySet());
+            Assertions.assertEquals(Set.of("requestId", "type", "data"), response.keySet());
             Assertions.assertEquals("RESPONSE", response.get("type").getAsString());
             JsonObject rpc = response.getAsJsonObject("data");
             Assertions.assertEquals("dbeaver.rpc.v2", rpc.get("protocol").getAsString());
@@ -1020,11 +1004,10 @@ class DDRemoteDamRpcTransportTest {
     void rejectsMismatchedOutgoingFramesBeforeCallingTheDelegate() {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
-        UUID endpoint = UUID.randomUUID();
-        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(endpoint, null);
+        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(null);
         List<MessagingRequestReplyMessage<MessagingRpcMessage<Object>>> malformed = List.of(
-            MessagingRequestReplyMessage.request(request.requestId(), endpoint, MessagingRpcMessage.response(null)),
-            MessagingRequestReplyMessage.request(request.requestId(), endpoint,
+            MessagingRequestReplyMessage.request(request.requestId(), MessagingRpcMessage.response(null)),
+            MessagingRequestReplyMessage.request(request.requestId(),
                 MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST)),
             request.response(request.payload())
         );
@@ -1040,7 +1023,7 @@ class DDRemoteDamRpcTransportTest {
     void preservesAsynchronousAndSynchronousSendFailuresWithoutRetriesOrWrapping() throws Exception {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
-        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(UUID.randomUUID(), null);
+        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(null);
         CompletableFuture<Void> pending = new CompletableFuture<>();
         delegate.sendResult = pending;
         CompletionStage<Void> pendingResult = adapter.send(request);
@@ -1082,7 +1065,7 @@ class DDRemoteDamRpcTransportTest {
                 return Map.<String, Object>of("value", "snapshot").entrySet();
             }
         };
-        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(UUID.randomUUID(), value);
+        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(value);
         MessagingRequestReplyMessage<MessagingRpcMessage<Object>> response = request.response(MessagingRpcMessage.response(value));
         List<CompletableFuture<Void>> pending = new ArrayList<>();
         List<CompletableFuture<Void>> results = new ArrayList<>();
@@ -1153,14 +1136,13 @@ class DDRemoteDamRpcTransportTest {
                 throw unavailable;
             }
         };
-        UUID endpoint = UUID.randomUUID();
-        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(endpoint, value);
+        MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request = request(value);
         for (int i = 0; i < 129; i++) {
             CompletionStage<Void> result = Assertions.assertDoesNotThrow(() -> adapter.send(request));
             assertSendFailure(unavailable, result);
         }
         Assertions.assertTrue(delegate.sent.isEmpty());
-        adapter.send(request(endpoint, new JsonPrimitive("recovered"))).toCompletableFuture().get(2, TimeUnit.SECONDS);
+        adapter.send(request(new JsonPrimitive("recovered"))).toCompletableFuture().get(2, TimeUnit.SECONDS);
         Assertions.assertEquals(1, delegate.sent.size());
     }
 
@@ -1169,7 +1151,7 @@ class DDRemoteDamRpcTransportTest {
         MemoryTransport delegate = new MemoryTransport();
         DDRemoteDamRpcTransport adapter = new DDRemoteDamRpcTransport(delegate);
         Received received = new Received();
-        MessagingSubscription subscription = adapter.subscribe(UUID.randomUUID(), received);
+        MessagingSubscription subscription = adapter.subscribe(received);
         Assertions.assertSame(delegate.subscription, subscription);
         Objects.requireNonNull(delegate.listener).onDisconnect();
         Assertions.assertEquals(1, received.disconnects);
@@ -1179,7 +1161,7 @@ class DDRemoteDamRpcTransportTest {
         MemoryTransport failing = new MemoryTransport();
         failing.subscribeFailure = unavailable;
         MessagingRequestReplyException failure = Assertions.assertThrows(MessagingRequestReplyException.class,
-            () -> new DDRemoteDamRpcTransport(failing).subscribe(UUID.randomUUID(), new Received()));
+            () -> new DDRemoteDamRpcTransport(failing).subscribe(new Received()));
         Assertions.assertSame(unavailable, failure);
     }
 
@@ -1189,13 +1171,13 @@ class DDRemoteDamRpcTransportTest {
         channel.failTopic = TOPIC;
         DDRemoteDamRpcTransport adapter = DDRemoteDamRpcTransport.forChannel(channel, TOPIC);
         MessagingRequestReplyException failure = Assertions.assertThrows(MessagingRequestReplyException.class,
-            () -> adapter.subscribe(UUID.randomUUID(), new Received()));
+            () -> adapter.subscribe(new Received()));
         Assertions.assertSame(channel.subscriptionFailure, failure.getCause());
         Assertions.assertEquals(1, channel.subscriptions.size());
         Assertions.assertFalse(channel.subscriptions.getFirst().active);
         Assertions.assertTrue(channel.observers.isEmpty());
         Assertions.assertFalse(channel.closed);
-        Assertions.assertThrows(IllegalStateException.class, () -> adapter.subscribe(UUID.randomUUID(), new Received()));
+        Assertions.assertThrows(IllegalStateException.class, () -> adapter.subscribe(new Received()));
     }
 
     @Test
@@ -1274,10 +1256,9 @@ class DDRemoteDamRpcTransportTest {
 
     @NotNull
     private static MessagingRequestReplyMessage<MessagingRpcMessage<Object>> request(
-        @NotNull UUID endpoint,
         @Nullable Object value
     ) {
-        return MessagingRequestReplyMessage.request(UUID.randomUUID(), endpoint,
+        return MessagingRequestReplyMessage.request(UUID.randomUUID(),
             MessagingRpcMessage.request("apply", Collections.singletonList(value instanceof JsonElement element ? plain(element) : value)));
     }
 
@@ -1505,8 +1486,6 @@ class DDRemoteDamRpcTransportTest {
         private CompletionStage<Void> sendResult = CompletableFuture.completedFuture(null);
         private Executor requestExecutor = Runnable::run;
         @Nullable
-        private UUID endpoint;
-        @Nullable
         private Listener<Map<String, Object>> listener;
         @Nullable
         private Consumer<MessagingRequestReplyMessage<Map<String, Object>>> forward;
@@ -1518,12 +1497,11 @@ class DDRemoteDamRpcTransportTest {
 
         @Override
         @NotNull
-        public MessagingSubscription subscribe(@NotNull UUID endpointId, @NotNull Listener<Map<String, Object>> receiver)
+        public MessagingSubscription subscribe(@NotNull Listener<Map<String, Object>> receiver)
                 throws MessagingRequestReplyException {
             if (subscribeFailure != null) {
                 throw subscribeFailure;
             }
-            endpoint = endpointId;
             listener = receiver;
             return subscription;
         }
@@ -1549,7 +1527,7 @@ class DDRemoteDamRpcTransportTest {
         @SuppressWarnings("unchecked")
         private void deliver(@NotNull MessagingRequestReplyMessage<?> message) {
             Objects.requireNonNull(listener).onMessage(new MessagingRequestReplyMessage<>(
-                message.requestId(), message.replyTo(), message.type(),
+                message.requestId(), message.type(),
                 message.payload() == null ? null : message.payload() instanceof JsonObject object ? map(object)
                     : (Map<String, Object>) message.payload(), message.error()));
         }
@@ -1597,6 +1575,17 @@ class DDRemoteDamRpcTransportTest {
             if (topic.equals(failTopic)) {
                 throw subscriptionFailure;
             }
+            return addSubscription(topic, listener);
+        }
+
+        @Override
+        @NotNull
+        public DDRemoteDamSubscription subscribeDirect(@NotNull DDRemoteDamMessageListener listener) {
+            return addSubscription(null, listener);
+        }
+
+        @NotNull
+        private DDRemoteDamSubscription addSubscription(@Nullable String topic, @NotNull DDRemoteDamMessageListener listener) {
             TopicSubscription subscription = new TopicSubscription(topic, listener);
             subscriptions.add(subscription);
             return () -> subscription.active = false;
@@ -1604,7 +1593,7 @@ class DDRemoteDamRpcTransportTest {
 
         private void deliver(@NotNull DDRemoteDamMessage message) {
             for (TopicSubscription subscription : subscriptions) {
-                if (subscription.active && subscription.topic.equals(message.topic())) {
+                if (subscription.active && Objects.equals(subscription.topic, message.topic())) {
                     subscription.listener.onMessage(SESSION, message);
                 }
             }
@@ -1622,11 +1611,12 @@ class DDRemoteDamRpcTransportTest {
     }
 
     private static final class TopicSubscription {
+        @Nullable
         private final String topic;
         private final DDRemoteDamMessageListener listener;
         private volatile boolean active = true;
 
-        private TopicSubscription(@NotNull String topic, @NotNull DDRemoteDamMessageListener listener) {
+        private TopicSubscription(@Nullable String topic, @NotNull DDRemoteDamMessageListener listener) {
             this.topic = topic;
             this.listener = listener;
         }

@@ -142,6 +142,7 @@ class MessagingRpcTestSupport {
     static final class TestCodec implements MessagingRpcCodec<Object> {
         final List<CodecCall> encoded = new CopyOnWriteArrayList<>();
         final List<CodecCall> decoded = new CopyOnWriteArrayList<>();
+        final List<Object> released = new CopyOnWriteArrayList<>();
         volatile Conversion encoder = (value, type) -> value;
         volatile Conversion decoder = (value, type) -> value;
 
@@ -158,11 +159,15 @@ class MessagingRpcTestSupport {
             decoded.add(new CodecCall(payload, type));
             return decoder.apply(payload, type);
         }
+
+        @Override
+        public void release(@Nullable Object payload, @NotNull Type type) {
+            released.add(payload);
+        }
     }
 
     static final class MemoryTransport implements MessagingRpcTransport<Object> {
-        final Map<UUID, MessagingRequestReplyTransport.Listener<MessagingRpcMessage<Object>>> listeners = new ConcurrentHashMap<>();
-        final Map<UUID, String> listenerTopics = new ConcurrentHashMap<>();
+        final Map<MessagingRequestReplyTransport.Listener<MessagingRpcMessage<Object>>, String> listeners = new ConcurrentHashMap<>();
         final Map<UUID, String> routes = new ConcurrentHashMap<>();
         final BlockingQueue<MessagingRequestReplyMessage<MessagingRpcMessage<Object>>> sent = new LinkedBlockingQueue<>();
         final AtomicInteger subscriptionCloses = new AtomicInteger();
@@ -175,12 +180,10 @@ class MessagingRpcTestSupport {
             return new MessagingRequestReplyTransport<>() {
                 @NotNull
                 @Override
-                public MessagingSubscription subscribe(@NotNull UUID endpointId, @NotNull Listener<MessagingRpcMessage<Object>> listener) {
-                    assertNull(listeners.putIfAbsent(endpointId, listener));
-                    listenerTopics.put(endpointId, topic);
+                public MessagingSubscription subscribe(@NotNull Listener<MessagingRpcMessage<Object>> listener) {
+                    assertNull(listeners.putIfAbsent(listener, topic));
                     return () -> {
-                        if (listeners.remove(endpointId, listener)) {
-                            listenerTopics.remove(endpointId);
+                        if (listeners.remove(listener, topic)) {
                             subscriptionCloses.incrementAndGet();
                         }
                     };
@@ -202,12 +205,12 @@ class MessagingRpcTestSupport {
 
         void deliver(@NotNull String topic, @NotNull MessagingRequestReplyMessage<MessagingRpcMessage<Object>> message) {
             routes.put(message.requestId(), topic);
-            List.copyOf(listeners.entrySet()).stream().filter(entry -> topic.equals(listenerTopics.get(entry.getKey())))
-                .forEach(entry -> entry.getValue().onMessage(message));
+            List.copyOf(listeners.entrySet()).stream().filter(entry -> topic.equals(entry.getValue()))
+                .forEach(entry -> entry.getKey().onMessage(message));
         }
 
         void disconnect() {
-            List.copyOf(listeners.values()).forEach(MessagingRequestReplyTransport.Listener::onDisconnect);
+            List.copyOf(listeners.keySet()).forEach(MessagingRequestReplyTransport.Listener::onDisconnect);
         }
 
         @NotNull

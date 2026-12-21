@@ -34,7 +34,7 @@ boundary when its receiving loop must remain nonblocking. Future objects are int
 `P` can be a string, an immutable application value, or an encoded JSON object. The core does not copy arbitrary `P`
 values: payloads must remain immutable while a request is in use, or the adapter must take defensive snapshots.
 
-The default `MessagingRequestReplyOptions` use a 30-second deadline, at most 256 outgoing requests, and 64 concurrent incoming
+The default `MessagingRequestReplyOptions` use a 30-second deadline, at most 512 outgoing requests, and 64 concurrent incoming
 handlers. Supply options to `open`, or a deadline to an individual `request(payload, timeout)` call. Deadlines are
 measured with monotonic time and include local sending. The handler limit has no waiting queue: saturation replies
 with `OVERLOADED`. Outgoing saturation fails locally without sending.
@@ -44,7 +44,7 @@ separately bounds its encoding and outstanding send work.
 ## Completion and failure
 
 Pending correlation is installed before sending, including when the adapter delivers an immediate response before
-its send stage completes. Request IDs and reply endpoint IDs are independent UUIDs. A response must match both.
+its send stage completes. A reply from the selected peer must match the pending request UUID.
 Unknown, late, and duplicate responses do not complete another request.
 
 `MessagingRequestReplyException.reason()` distinguishes local closure, disconnection, capacity rejection, send failure, timeout,
@@ -72,14 +72,13 @@ adapter cannot observe peer disconnection, outstanding calls expire through thei
 
 Implement `MessagingRequestReplyTransport<P>` to integrate a message transport:
 
-- `subscribe(endpointId, listener)` establishes receiving routes before returning. Requests go to one designated
-  handler endpoint; responses go to the original request's `replyTo` endpoint. A transport may limit an adapter
-  instance to one endpoint subscription.
+- `subscribe(listener)` establishes reception before returning. A transport may limit an adapter instance to one
+  endpoint subscription.
 - Failed subscription establishment must roll back every partially installed route and owned resource.
 - `send(message)` is nonblocking and returns a bounded transport send stage. Completing that stage confirms sending,
   not remote business completion. A response can arrive before this stage completes.
-- The adapter retains peer scope, verifies the source of received frames, and uses `replyTo` only as a logical reply
-  destination. Correlation UUIDs do not replace authentication or account/peer authorization.
+- The adapter retains peer scope and verifies the source of received frames. It can supply the sender for a specific
+  incoming request via `onRequest(request, replySender)`. Correlation UUIDs do not replace peer authorization.
 - Disconnection is reported through `listener.onDisconnect()`. Incoming callbacks can be concurrent and can occur
   synchronously during subscription establishment or sending.
 - `executeRequest(request)` runs admitted incoming requests inline by default, outside the endpoint lock. An adapter

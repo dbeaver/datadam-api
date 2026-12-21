@@ -73,41 +73,44 @@ class DDRemoteDamRequestReplyTransportTest {
     }
 
     @Test
-    void routesRequestsAndRepliesToUniqueEndpointTopics() throws Exception {
+    void repliesThroughTheSenderOfTheIncomingMessageInsteadOfTheDefaultSender() throws Exception {
+        FakeChannel callerChannel = new FakeChannel();
+        FakeChannel handlerChannel = new FakeChannel();
+        callerChannel.forward = message -> handlerChannel.subscriptions.stream()
+            .filter(subscription -> subscription.active && Objects.equals(subscription.topic, message.topic()))
+            .findFirst().orElseThrow().listener.onMessage(SESSION, message, reply -> {
+                callerChannel.deliver(SESSION, reply);
+                return CompletableFuture.completedFuture(null);
+            });
+        try (var handler = MessagingRequestReplyEndpoint.open(DDRemoteDamRequestReplyTransport.forChannel(handlerChannel, TOPIC));
+             var registration = handler.handle(payload -> Map.of("handled", true));
+             var caller = MessagingRequestReplyEndpoint.open(DDRemoteDamRequestReplyTransport.forChannel(callerChannel, TOPIC))) {
+            Assertions.assertEquals(Map.of("handled", true), caller.request(Map.of(), Duration.ofSeconds(2)));
+            Assertions.assertTrue(handlerChannel.sent.isEmpty());
+        }
+    }
+
+    @Test
+    void putsOnlyRequestsOnTheTopic() throws Exception {
         FakeChannel channel = new FakeChannel();
-        DDRemoteDamRequestReplyTransport first = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        DDRemoteDamRequestReplyTransport second = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        UUID firstId = UUID.randomUUID();
-        UUID secondId = UUID.randomUUID();
-        Received firstReceived = new Received();
-        Received secondReceived = new Received();
-        try (var firstSubscription = first.subscribe(firstId, firstReceived);
-             var secondSubscription = second.subscribe(secondId, secondReceived)) {
-            Assertions.assertEquals(4, channel.subscriptions.size());
-            String firstReplyTopic = channel.subscriptions.get(0).topic;
-            String secondReplyTopic = channel.subscriptions.get(2).topic;
-            Assertions.assertNotEquals(firstReplyTopic, secondReplyTopic);
-            Assertions.assertTrue(firstReplyTopic.endsWith(firstId.toString()));
-            Assertions.assertTrue(secondReplyTopic.endsWith(secondId.toString()));
+        var transport = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
+        var received = new Received();
+        try (var subscription = transport.subscribe(received)) {
+            Assertions.assertEquals(2, channel.subscriptions.size());
+            Assertions.assertNull(channel.subscriptions.getFirst().topic);
             Assertions.assertEquals(TOPIC, channel.subscriptions.get(1).topic);
-            Assertions.assertEquals(TOPIC, channel.subscriptions.get(3).topic);
-            MessagingRequestReplyMessage<Map<String, Object>> request = request(firstId);
-            first.send(request).toCompletableFuture().join();
+            var request = request();
+            transport.send(request).toCompletableFuture().join();
             DDRemoteDamMessage sent = channel.sent.getLast();
             Assertions.assertEquals(TOPIC, sent.topic());
+            Assertions.assertEquals(Set.of("requestId", "type", "data"), sent.payload().keySet());
             channel.deliver(SESSION, sent);
-            Assertions.assertEquals(List.of(request), firstReceived.messages);
-            Assertions.assertEquals(List.of(request), secondReceived.messages);
-            second.send(request.response(null)).toCompletableFuture().join();
-            Assertions.assertEquals(firstReplyTopic, channel.sent.getLast().topic());
-            channel.deliver(SESSION, channel.sent.getLast());
-            Assertions.assertEquals(List.of(request, request.response(null)), firstReceived.messages);
-            Assertions.assertEquals(List.of(request), secondReceived.messages);
-            MessagingRequestReplyMessage<Map<String, Object>> otherRequest = request(secondId);
-            first.send(otherRequest.failure(MessagingRequestReplyMessage.Error.NO_HANDLER)).toCompletableFuture().join();
-            Assertions.assertEquals(secondReplyTopic, channel.sent.getLast().topic());
-            channel.deliver(SESSION, channel.sent.getLast());
-            Assertions.assertEquals(otherRequest.failure(MessagingRequestReplyMessage.Error.NO_HANDLER), secondReceived.messages.getLast());
+            transport.send(request.response(null)).toCompletableFuture().join();
+            var response = channel.sent.getLast();
+            Assertions.assertNull(response.topic());
+            Assertions.assertEquals(Set.of("requestId", "type", "data"), response.payload().keySet());
+            channel.deliver(SESSION, response);
+            Assertions.assertEquals(List.of(request, request.response(null)), received.messages);
         }
         Assertions.assertTrue(channel.subscriptions.stream().noneMatch(subscription -> subscription.active));
         Assertions.assertTrue(channel.observers.isEmpty());
@@ -115,13 +118,12 @@ class DDRemoteDamRequestReplyTransportTest {
     }
 
     @Test
-    void keepsDerivedTopicsWithinRegistrationMetadataLimit() throws Exception {
+    void enforcesTheTopicMetadataLimit() throws Exception {
         FakeChannel channel = new FakeChannel();
         String topic = "x".repeat(256);
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, topic);
-        try (var subscription = adapter.subscribe(UUID.randomUUID(), new Received())) {
+        try (var subscription = adapter.subscribe(new Received())) {
             Assertions.assertEquals(topic, channel.subscriptions.get(1).topic);
-            Assertions.assertTrue(channel.subscriptions.getFirst().topic.length() <= 256);
         }
         Assertions.assertThrows(IllegalArgumentException.class, () -> DDRemoteDamRequestReplyTransport.forChannel(channel, " "));
         Assertions.assertThrows(IllegalArgumentException.class, () -> DDRemoteDamRequestReplyTransport.forChannel(channel, topic + "x"));
@@ -133,30 +135,25 @@ class DDRemoteDamRequestReplyTransportTest {
         channel.failTopic = TOPIC;
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
         MessagingRequestReplyException failure = Assertions.assertThrows(MessagingRequestReplyException.class,
-            () -> adapter.subscribe(UUID.randomUUID(), new Received()));
+            () -> adapter.subscribe(new Received()));
         Assertions.assertSame(channel.subscriptionFailure, failure.getCause());
         Assertions.assertFalse(channel.subscriptions.getFirst().active);
         Assertions.assertTrue(channel.observers.isEmpty());
         Assertions.assertFalse(channel.closed);
-        Assertions.assertThrows(IllegalStateException.class, () -> adapter.subscribe(UUID.randomUUID(), new Received()));
-        assertFailure(MessagingRequestReplyException.Reason.CLOSED, adapter.send(request(UUID.randomUUID())));
+        Assertions.assertThrows(IllegalStateException.class, () -> adapter.subscribe(new Received()));
+        assertFailure(MessagingRequestReplyException.Reason.CLOSED, adapter.send(request()));
     }
 
     @Test
-    void scopedSubscriberPreservesCheckedOpeningFailureAndRollsBack() {
+    void exchangePreservesCheckedOpeningFailure() {
         DDRemoteDamException unavailable = new DDRemoteDamException("Unavailable");
-        AtomicInteger closed = new AtomicInteger();
-        DDRemoteDamRequestReplyTransport adapter = new DDRemoteDamRequestReplyTransport(TOPIC,
+        DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forExchange(TOPIC,
             message -> CompletableFuture.completedFuture(null), (topic, listener) -> {
-                if (topic.equals(TOPIC)) {
-                    throw unavailable;
-                }
-                return closed::incrementAndGet;
+                throw unavailable;
             });
         MessagingRequestReplyException failure = Assertions.assertThrows(MessagingRequestReplyException.class,
-            () -> adapter.subscribe(UUID.randomUUID(), new Received()));
+            () -> adapter.subscribe(new Received()));
         Assertions.assertSame(unavailable, failure.getCause());
-        Assertions.assertEquals(1, closed.get());
     }
 
     @Test
@@ -168,7 +165,7 @@ class DDRemoteDamRequestReplyTransportTest {
             channel.setStatus(new DDRemoteDamChannelStatus(state, null));
             DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
             MessagingRequestReplyException failure = Assertions.assertThrows(MessagingRequestReplyException.class,
-                () -> adapter.subscribe(UUID.randomUUID(), new Received()));
+                () -> adapter.subscribe(new Received()));
             Assertions.assertEquals(MessagingRequestReplyException.Reason.DISCONNECTED, failure.reason());
             Assertions.assertTrue(channel.subscriptions.isEmpty());
             Assertions.assertTrue(channel.observers.isEmpty());
@@ -186,7 +183,7 @@ class DDRemoteDamRequestReplyTransportTest {
         };
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
         MessagingRequestReplyException failure = Assertions.assertThrows(MessagingRequestReplyException.class,
-            () -> adapter.subscribe(UUID.randomUUID(), new Received()));
+            () -> adapter.subscribe(new Received()));
         Assertions.assertEquals(MessagingRequestReplyException.Reason.DISCONNECTED, failure.reason());
         Assertions.assertEquals(2, channel.subscriptions.size());
         Assertions.assertTrue(channel.subscriptions.stream().noneMatch(subscription -> subscription.active));
@@ -197,10 +194,9 @@ class DDRemoteDamRequestReplyTransportTest {
     void settingsChangesPreserveThePhysicalSessionAndAcceptEarlierSnapshotFrames() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
-        try (var subscription = adapter.subscribe(endpoint, received)) {
-            adapter.send(request(endpoint)).toCompletableFuture().join();
+        try (var subscription = adapter.subscribe(received)) {
+            adapter.send(request()).toCompletableFuture().join();
             DDRemoteDamMessage wire = channel.sent.getLast();
             var updated = new DDRemoteDamSessionInfo(SESSION.appDeploymentId(), SESSION.appInstanceId(), SESSION.damSessionId(),
                 new DDRemoteDamSettings(Map.of("mcp.enabled", "false"), Map.of()), ACCOUNT);
@@ -216,10 +212,9 @@ class DDRemoteDamRequestReplyTransportTest {
     void propagatesDisconnectAndAcceptsOnlyTheCurrentPhysicalSource() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
-        try (var subscription = adapter.subscribe(endpoint, received)) {
-            adapter.send(request(endpoint)).toCompletableFuture().join();
+        try (var subscription = adapter.subscribe(received)) {
+            adapter.send(request()).toCompletableFuture().join();
             DDRemoteDamMessage wire = channel.sent.getLast();
             channel.deliver(new DDRemoteDamSessionInfo("other", "run", "socket", DDRemoteDamSettings.EMPTY, ACCOUNT), wire);
             channel.deliver(new DDRemoteDamSessionInfo("remoteDam", "other", "socket", DDRemoteDamSettings.EMPTY, ACCOUNT), wire);
@@ -227,7 +222,7 @@ class DDRemoteDamRequestReplyTransportTest {
             Assertions.assertTrue(received.messages.isEmpty());
             channel.setStatus(new DDRemoteDamChannelStatus(DDRemoteDamChannelState.DISCONNECTED, null));
             Assertions.assertEquals(1, received.disconnects);
-            assertFailure(MessagingRequestReplyException.Reason.DISCONNECTED, adapter.send(request(endpoint)));
+            assertFailure(MessagingRequestReplyException.Reason.DISCONNECTED, adapter.send(request()));
             channel.deliver(SESSION, wire);
             Assertions.assertTrue(received.messages.isEmpty());
             DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "new-run", "new-socket",
@@ -247,11 +242,10 @@ class DDRemoteDamRequestReplyTransportTest {
     void completesMessageDeliveryBeforeNotifyingAConcurrentSessionReplacement() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        UUID endpoint = UUID.randomUUID();
         CountDownLatch messageEntered = new CountDownLatch(1);
         CountDownLatch releaseMessage = new CountDownLatch(1);
         List<String> delivered = new CopyOnWriteArrayList<>();
-        try (var subscription = adapter.subscribe(endpoint, new MessagingRequestReplyTransport.Listener<>() {
+        try (var subscription = adapter.subscribe(new MessagingRequestReplyTransport.Listener<>() {
             @Override
             public void onMessage(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
                 messageEntered.countDown();
@@ -264,7 +258,7 @@ class DDRemoteDamRequestReplyTransportTest {
                 delivered.add("disconnect");
             }
         })) {
-            adapter.send(request(endpoint)).toCompletableFuture().join();
+            adapter.send(request()).toCompletableFuture().join();
             DDRemoteDamMessage wire = channel.sent.getLast();
             FutureTask<Void> message = async(() -> channel.deliver(SESSION, wire));
             try {
@@ -300,11 +294,10 @@ class DDRemoteDamRequestReplyTransportTest {
     void notifiesSessionReplacementBeforeDeliveringANewSourceMessage() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        UUID endpoint = UUID.randomUUID();
         CountDownLatch disconnectEntered = new CountDownLatch(1);
         CountDownLatch releaseDisconnect = new CountDownLatch(1);
         List<String> delivered = new CopyOnWriteArrayList<>();
-        try (var subscription = adapter.subscribe(endpoint, new MessagingRequestReplyTransport.Listener<>() {
+        try (var subscription = adapter.subscribe(new MessagingRequestReplyTransport.Listener<>() {
             @Override
             public void onMessage(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
                 delivered.add("message");
@@ -317,7 +310,7 @@ class DDRemoteDamRequestReplyTransportTest {
                 delivered.add("disconnect");
             }
         })) {
-            adapter.send(request(endpoint)).toCompletableFuture().join();
+            adapter.send(request()).toCompletableFuture().join();
             DDRemoteDamMessage wire = channel.sent.getLast();
             DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "next-run", "next-socket",
                 DDRemoteDamSettings.EMPTY, ACCOUNT);
@@ -351,9 +344,8 @@ class DDRemoteDamRequestReplyTransportTest {
     void defersReentrantStateNotificationsUntilTheCurrentMessageReturns() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        UUID endpoint = UUID.randomUUID();
         List<String> delivered = new ArrayList<>();
-        try (var subscription = adapter.subscribe(endpoint, new MessagingRequestReplyTransport.Listener<>() {
+        try (var subscription = adapter.subscribe(new MessagingRequestReplyTransport.Listener<>() {
             @Override
             public void onMessage(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
                 channel.setStatus(new DDRemoteDamChannelStatus(DDRemoteDamChannelState.DISCONNECTED, null));
@@ -365,7 +357,7 @@ class DDRemoteDamRequestReplyTransportTest {
                 delivered.add("disconnect");
             }
         })) {
-            adapter.send(request(endpoint)).toCompletableFuture().join();
+            adapter.send(request()).toCompletableFuture().join();
 
             channel.deliver(SESSION, channel.sent.getLast());
 
@@ -377,9 +369,8 @@ class DDRemoteDamRequestReplyTransportTest {
     void establishesTheNewGenerationBeforeMessagesWhenStateObserversAreDelayed() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        UUID endpoint = UUID.randomUUID();
         List<String> delivered = new ArrayList<>();
-        try (var subscription = adapter.subscribe(endpoint, new MessagingRequestReplyTransport.Listener<>() {
+        try (var subscription = adapter.subscribe(new MessagingRequestReplyTransport.Listener<>() {
             @Override
             public void onMessage(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
                 delivered.add("message");
@@ -390,7 +381,7 @@ class DDRemoteDamRequestReplyTransportTest {
                 delivered.add("disconnect");
             }
         })) {
-            adapter.send(request(endpoint)).toCompletableFuture().join();
+            adapter.send(request()).toCompletableFuture().join();
             DDRemoteDamMessage wire = channel.sent.getLast();
             DDRemoteDamSessionInfo replacement = new DDRemoteDamSessionInfo("remoteDam", "next-run", "next-socket",
                 DDRemoteDamSettings.EMPTY, ACCOUNT);
@@ -418,14 +409,12 @@ class DDRemoteDamRequestReplyTransportTest {
         FakeChannel rightChannel = new FakeChannel();
         DDRemoteDamRequestReplyTransport left = DDRemoteDamRequestReplyTransport.forChannel(leftChannel, TOPIC);
         DDRemoteDamRequestReplyTransport right = DDRemoteDamRequestReplyTransport.forChannel(rightChannel, TOPIC);
-        UUID leftId = UUID.randomUUID();
-        UUID rightId = UUID.randomUUID();
         CountDownLatch requests = new CountDownLatch(2);
         AtomicInteger replies = new AtomicInteger();
-        try (var leftSubscription = left.subscribe(leftId, inlineReplies(left, requests, replies));
-             var rightSubscription = right.subscribe(rightId, inlineReplies(right, requests, replies))) {
-            left.send(request(leftId)).toCompletableFuture().join();
-            right.send(request(rightId)).toCompletableFuture().join();
+        try (var leftSubscription = left.subscribe(inlineReplies(left, requests, replies));
+             var rightSubscription = right.subscribe(inlineReplies(right, requests, replies))) {
+            left.send(request()).toCompletableFuture().join();
+            right.send(request()).toCompletableFuture().join();
             DDRemoteDamMessage toRight = leftChannel.sent.getLast();
             DDRemoteDamMessage toLeft = rightChannel.sent.getLast();
             leftChannel.forward = message -> rightChannel.deliver(SESSION, message);
@@ -445,12 +434,11 @@ class DDRemoteDamRequestReplyTransportTest {
         for (boolean disconnect : List.of(false, true)) {
             FakeChannel channel = new FakeChannel();
             DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-            UUID endpoint = UUID.randomUUID();
             CountDownLatch entered = new CountDownLatch(1);
             CountDownLatch release = new CountDownLatch(1);
             AtomicInteger messages = new AtomicInteger();
             AtomicInteger disconnects = new AtomicInteger();
-            try (var subscription = adapter.subscribe(endpoint, new MessagingRequestReplyTransport.Listener<>() {
+            try (var subscription = adapter.subscribe(new MessagingRequestReplyTransport.Listener<>() {
                 @Override
                 public void onMessage(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
                     entered.countDown();
@@ -463,7 +451,7 @@ class DDRemoteDamRequestReplyTransportTest {
                     disconnects.incrementAndGet();
                 }
             })) {
-                adapter.send(request(endpoint)).toCompletableFuture().join();
+                adapter.send(request()).toCompletableFuture().join();
                 DDRemoteDamMessage wire = channel.sent.getLast();
                 FutureTask<Void> delivery = async(() -> channel.deliver(SESSION, wire));
                 try {
@@ -488,9 +476,8 @@ class DDRemoteDamRequestReplyTransportTest {
     void releasesReceivingResourcesWhenAListenerFails() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        UUID endpoint = UUID.randomUUID();
         IllegalStateException failure = new IllegalStateException("Listener failed");
-        try (var subscription = adapter.subscribe(endpoint, new MessagingRequestReplyTransport.Listener<>() {
+        try (var subscription = adapter.subscribe(new MessagingRequestReplyTransport.Listener<>() {
             @Override
             public void onMessage(@NotNull MessagingRequestReplyMessage<Map<String, Object>> message) {
                 throw failure;
@@ -500,12 +487,12 @@ class DDRemoteDamRequestReplyTransportTest {
             public void onDisconnect() {
             }
         })) {
-            adapter.send(request(endpoint)).toCompletableFuture().join();
+            adapter.send(request()).toCompletableFuture().join();
 
             Assertions.assertSame(failure, Assertions.assertThrows(IllegalStateException.class,
                 () -> channel.deliver(SESSION, channel.sent.getLast())));
 
-            assertFailure(MessagingRequestReplyException.Reason.CLOSED, adapter.send(request(endpoint)));
+            assertFailure(MessagingRequestReplyException.Reason.CLOSED, adapter.send(request()));
             Assertions.assertTrue(channel.subscriptions.stream().noneMatch(value -> value.active));
             Assertions.assertTrue(channel.observers.isEmpty());
             Assertions.assertFalse(channel.closed);
@@ -513,13 +500,12 @@ class DDRemoteDamRequestReplyTransportTest {
     }
 
     @Test
-    void rejectsMalformedRecognizedFramesAndWrongTypeTopicAndOrigin() throws Exception {
+    void rejectsMalformedRecognizedFramesAndWrongTypeOrTopic() throws Exception {
         FakeChannel channel = new FakeChannel();
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        UUID endpoint = UUID.randomUUID();
         Received received = new Received();
-        try (var subscription = adapter.subscribe(endpoint, received)) {
-            MessagingRequestReplyMessage<Map<String, Object>> request = request(endpoint);
+        try (var subscription = adapter.subscribe(received)) {
+            var request = request();
             adapter.send(request).toCompletableFuture().join();
             DDRemoteDamMessage requestWire = channel.sent.getLast();
             adapter.send(request.response(Map.of())).toCompletableFuture().join();
@@ -528,9 +514,6 @@ class DDRemoteDamRequestReplyTransportTest {
             Map<String, Object> abbreviatedId = new LinkedHashMap<>(requestWire.payload());
             abbreviatedId.put("requestId", "1-1-1-1-1");
             malformed.add(abbreviatedId);
-            Map<String, Object> invalidOrigin = new LinkedHashMap<>(requestWire.payload());
-            invalidOrigin.put("replyTo", "not-a-uuid");
-            malformed.add(invalidOrigin);
             Map<String, Object> numericId = new LinkedHashMap<>(requestWire.payload());
             numericId.put("requestId", 1);
             malformed.add(numericId);
@@ -561,9 +544,6 @@ class DDRemoteDamRequestReplyTransportTest {
             Map<String, Object> responseMissingData = new LinkedHashMap<>(responseWire.payload());
             responseMissingData.remove("data");
             channel.deliver(SESSION, new DDRemoteDamMessage(responseWire.topic(), responseWire.type(), responseMissingData));
-            Map<String, Object> wrongOrigin = new LinkedHashMap<>(responseWire.payload());
-            wrongOrigin.put("replyTo", UUID.randomUUID().toString());
-            channel.deliver(SESSION, new DDRemoteDamMessage(responseWire.topic(), responseWire.type(), wrongOrigin));
             adapter.send(request.failure(MessagingRequestReplyMessage.Error.HANDLER_FAILED)).toCompletableFuture().join();
             DDRemoteDamMessage errorWire = channel.sent.getLast();
             Map<String, Object> errorData = new LinkedHashMap<>(errorWire.payload());
@@ -594,14 +574,13 @@ class DDRemoteDamRequestReplyTransportTest {
         FakeChannel channel = new FakeChannel();
         final DDRemoteDamSubscription borrowed = channel.subscribe("other", (session, message) -> { });
         DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forChannel(channel, TOPIC);
-        UUID endpoint = UUID.randomUUID();
-        final MessagingSubscription subscription = adapter.subscribe(endpoint, new Received());
-        Assertions.assertThrows(IllegalStateException.class, () -> adapter.subscribe(UUID.randomUUID(), new Received()));
-        Assertions.assertThrows(CompletionException.class,
-            () -> adapter.send(request(UUID.randomUUID())).toCompletableFuture().join());
+        final MessagingSubscription subscription = adapter.subscribe(new Received());
+        Assertions.assertThrows(IllegalStateException.class, () -> adapter.subscribe(new Received()));
+        adapter.send(request()).toCompletableFuture().get(2, TimeUnit.SECONDS);
+        Assertions.assertEquals(1, channel.sent.size());
         adapter.close();
         subscription.close();
-        assertFailure(MessagingRequestReplyException.Reason.CLOSED, adapter.send(request(endpoint)));
+        assertFailure(MessagingRequestReplyException.Reason.CLOSED, adapter.send(request()));
         Assertions.assertTrue(channel.subscriptions.getFirst().active);
         Assertions.assertFalse(channel.closed);
         borrowed.close();
@@ -610,38 +589,37 @@ class DDRemoteDamRequestReplyTransportTest {
     @Test
     void boundsOutstandingSendsAndReleasesBudgetOnCompletionAndFailure() throws Exception {
         List<CompletableFuture<Void>> pending = new ArrayList<>();
-        DDRemoteDamRequestReplyTransport adapter = new DDRemoteDamRequestReplyTransport(TOPIC, message -> {
+        DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forExchange(TOPIC, message -> {
             CompletableFuture<Void> result = new CompletableFuture<>();
             pending.add(result);
             return result;
         }, (topic, listener) -> () -> { });
-        UUID endpoint = UUID.randomUUID();
-        try (var subscription = adapter.subscribe(endpoint, new Received())) {
+        try (var subscription = adapter.subscribe(new Received())) {
             List<CompletionStage<Void>> sends = new ArrayList<>();
             for (int i = 0; i < 128; i++) {
-                sends.add(adapter.send(request(endpoint)));
+                sends.add(adapter.send(request()));
             }
-            assertFailure(MessagingRequestReplyException.Reason.OVERLOADED, adapter.send(request(endpoint)));
+            assertFailure(MessagingRequestReplyException.Reason.OVERLOADED, adapter.send(request()));
             Assertions.assertEquals(128, pending.size());
             pending.getFirst().complete(null);
             sends.getFirst().toCompletableFuture().get(2, TimeUnit.SECONDS);
-            adapter.send(request(endpoint));
+            adapter.send(request());
             Assertions.assertEquals(129, pending.size());
-            assertFailure(MessagingRequestReplyException.Reason.OVERLOADED, adapter.send(request(endpoint)));
+            assertFailure(MessagingRequestReplyException.Reason.OVERLOADED, adapter.send(request()));
             IllegalStateException unavailable = new IllegalStateException("Unavailable");
             pending.get(1).completeExceptionally(unavailable);
             ExecutionException failure = Assertions.assertThrows(ExecutionException.class,
                 () -> sends.get(1).toCompletableFuture().get(2, TimeUnit.SECONDS));
             Assertions.assertSame(unavailable, failure.getCause());
-            adapter.send(request(endpoint));
+            adapter.send(request());
             Assertions.assertEquals(130, pending.size());
-            assertFailure(MessagingRequestReplyException.Reason.OVERLOADED, adapter.send(request(endpoint)));
+            assertFailure(MessagingRequestReplyException.Reason.OVERLOADED, adapter.send(request()));
             Assertions.assertTrue(sends.get(2).toCompletableFuture().cancel(false));
-            assertFailure(MessagingRequestReplyException.Reason.OVERLOADED, adapter.send(request(endpoint)));
+            assertFailure(MessagingRequestReplyException.Reason.OVERLOADED, adapter.send(request()));
             pending.get(2).complete(null);
-            adapter.send(request(endpoint));
+            adapter.send(request());
             Assertions.assertEquals(131, pending.size());
-            assertFailure(MessagingRequestReplyException.Reason.OVERLOADED, adapter.send(request(endpoint)));
+            assertFailure(MessagingRequestReplyException.Reason.OVERLOADED, adapter.send(request()));
         } finally {
             pending.forEach(result -> result.complete(null));
         }
@@ -651,27 +629,26 @@ class DDRemoteDamRequestReplyTransportTest {
     void releasesSendBudgetAfterSynchronousSenderFailure() throws Exception {
         IllegalStateException unavailable = new IllegalStateException("Unavailable");
         AtomicInteger attempts = new AtomicInteger();
-        DDRemoteDamRequestReplyTransport adapter = new DDRemoteDamRequestReplyTransport(TOPIC, message -> {
+        DDRemoteDamRequestReplyTransport adapter = DDRemoteDamRequestReplyTransport.forExchange(TOPIC, message -> {
             if (attempts.incrementAndGet() <= 129) {
                 throw unavailable;
             }
             return CompletableFuture.completedFuture(null);
         }, (topic, listener) -> () -> { });
-        UUID endpoint = UUID.randomUUID();
-        try (var subscription = adapter.subscribe(endpoint, new Received())) {
+        try (var subscription = adapter.subscribe(new Received())) {
             for (int i = 0; i < 129; i++) {
                 ExecutionException failure = Assertions.assertThrows(ExecutionException.class,
-                    () -> adapter.send(request(endpoint)).toCompletableFuture().get(2, TimeUnit.SECONDS));
+                    () -> adapter.send(request()).toCompletableFuture().get(2, TimeUnit.SECONDS));
                 Assertions.assertSame(unavailable, failure.getCause());
             }
-            adapter.send(request(endpoint)).toCompletableFuture().get(2, TimeUnit.SECONDS);
+            adapter.send(request()).toCompletableFuture().get(2, TimeUnit.SECONDS);
             Assertions.assertEquals(130, attempts.get());
         }
     }
 
     @NotNull
-    private static MessagingRequestReplyMessage<Map<String, Object>> request(@NotNull UUID endpoint) {
-        return MessagingRequestReplyMessage.request(UUID.randomUUID(), endpoint, Map.of());
+    private static MessagingRequestReplyMessage<Map<String, Object>> request() {
+        return MessagingRequestReplyMessage.request(UUID.randomUUID(), Map.of());
     }
 
     private static void assertFailure(@NotNull MessagingRequestReplyException.Reason reason, @NotNull CompletionStage<Void> result) {
@@ -779,6 +756,17 @@ class DDRemoteDamRequestReplyTransportTest {
             if (topic.equals(failTopic)) {
                 throw subscriptionFailure;
             }
+            return addSubscription(topic, listener);
+        }
+
+        @Override
+        @NotNull
+        public DDRemoteDamSubscription subscribeDirect(@NotNull DDRemoteDamMessageListener listener) {
+            return addSubscription(null, listener);
+        }
+
+        @NotNull
+        private DDRemoteDamSubscription addSubscription(@Nullable String topic, @NotNull DDRemoteDamMessageListener listener) {
             TopicSubscription subscription = new TopicSubscription(topic, listener);
             subscriptions.add(subscription);
             if (onSubscribe != null) {
@@ -794,7 +782,7 @@ class DDRemoteDamRequestReplyTransportTest {
 
         private void deliver(@NotNull DDRemoteDamSessionInfo source, @NotNull DDRemoteDamMessage message) {
             for (TopicSubscription subscription : List.copyOf(subscriptions)) {
-                if (subscription.active && subscription.topic.equals(message.topic())) {
+                if (subscription.active && Objects.equals(subscription.topic, message.topic())) {
                     subscription.listener.onMessage(source, message);
                 }
             }
@@ -807,11 +795,12 @@ class DDRemoteDamRequestReplyTransportTest {
     }
 
     private static final class TopicSubscription {
+        @Nullable
         private final String topic;
         private final DDRemoteDamMessageListener listener;
         private boolean active = true;
 
-        private TopicSubscription(@NotNull String topic, @NotNull DDRemoteDamMessageListener listener) {
+        private TopicSubscription(@Nullable String topic, @NotNull DDRemoteDamMessageListener listener) {
             this.topic = topic;
             this.listener = listener;
         }

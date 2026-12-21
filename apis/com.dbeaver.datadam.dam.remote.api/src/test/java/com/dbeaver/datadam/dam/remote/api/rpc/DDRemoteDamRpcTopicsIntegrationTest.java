@@ -39,6 +39,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -91,8 +92,8 @@ class DDRemoteDamRpcTopicsIntegrationTest {
             Assertions.assertEquals(4, remoteDam.subscriptions.size());
             Assertions.assertEquals(2, firstBackend.subscriptions.size());
             Assertions.assertEquals(2, secondBackend.subscriptions.size());
-            Assertions.assertTrue(remoteDam.subscriptions.stream().anyMatch(value -> value.topic().equals(firstTopic)));
-            Assertions.assertTrue(remoteDam.subscriptions.stream().anyMatch(value -> value.topic().equals(secondTopic)));
+            Assertions.assertTrue(remoteDam.subscriptions.stream().anyMatch(value -> firstTopic.equals(value.topic())));
+            Assertions.assertTrue(remoteDam.subscriptions.stream().anyMatch(value -> secondTopic.equals(value.topic())));
             for (DDRemoteDamMessage message : remoteDam.sent) {
                 if ("REQUEST".equals(message.payload().get("type"))) {
                     Assertions.assertTrue(List.of(firstTopic, secondTopic).contains(message.topic()));
@@ -167,7 +168,7 @@ class DDRemoteDamRpcTopicsIntegrationTest {
 
         private void receive(@NotNull DDRemoteDamMessage message) {
             for (Subscription subscription : subscriptions) {
-                if (subscription.topic.equals(message.topic())) {
+                if (Objects.equals(subscription.topic, message.topic())) {
                     subscription.listener.onMessage(SESSION, message);
                 }
             }
@@ -176,6 +177,17 @@ class DDRemoteDamRpcTopicsIntegrationTest {
         @Override
         @NotNull
         public DDRemoteDamSubscription subscribe(@NotNull String topic, @NotNull DDRemoteDamMessageListener listener) {
+            return addSubscription(topic, listener);
+        }
+
+        @Override
+        @NotNull
+        public DDRemoteDamSubscription subscribeDirect(@NotNull DDRemoteDamMessageListener listener) {
+            return addSubscription(null, listener);
+        }
+
+        @NotNull
+        private DDRemoteDamSubscription addSubscription(@Nullable String topic, @NotNull DDRemoteDamMessageListener listener) {
             var subscription = new Subscription(topic, listener);
             subscriptions.add(subscription);
             return () -> subscriptions.remove(subscription);
@@ -190,6 +202,6 @@ class DDRemoteDamRpcTopicsIntegrationTest {
         }
     }
 
-    private record Subscription(@NotNull String topic, @NotNull DDRemoteDamMessageListener listener) {
+    private record Subscription(@Nullable String topic, @NotNull DDRemoteDamMessageListener listener) {
     }
 }
