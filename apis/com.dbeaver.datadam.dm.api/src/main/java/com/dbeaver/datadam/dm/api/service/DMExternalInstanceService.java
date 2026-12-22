@@ -21,6 +21,7 @@ import com.dbeaver.datadam.dm.api.model.DMAwsMarketplaceInstanceInfo;
 import com.dbeaver.datadam.dm.api.model.DMException;
 import com.dbeaver.datadam.dm.api.model.DMGcpMarketplaceInstanceInfo;
 import org.jkiss.code.NotNull;
+import org.jkiss.utils.rest.RequestMapping;
 
 /**
  * External instance service.
@@ -37,5 +38,6 @@ public interface DMExternalInstanceService {
      * Controller for validating GCP marketplace product and generating license.
      */
     @NotNull
+    @RequestMapping(timeout = 10)
     String validateMarketplaceGcp(@NotNull DMGcpMarketplaceInstanceInfo instanceInfo) throws DMException;
 }
