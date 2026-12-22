@@ -78,6 +78,29 @@ class DDMcpDatabaseAuthenticationContractTest {
     }
 
     @Test
+    void pendingFormExposesOnlyTheUsernameDefault() {
+        var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.UPPER_CAMEL_CASE).create();
+        var form = DDMcpDatabaseAuthentication.Authentication.nativeForm("db-user");
+        var pending = new DDMcpDatabaseAuthentication.Response(DDMcpDatabaseAuthentication.Status.PENDING, "Warehouse", form);
+        var wire = gson.toJsonTree(pending).getAsJsonObject();
+        var authentication = wire.getAsJsonObject("authentication");
+        Assertions.assertEquals("native", authentication.get("modelId").getAsString());
+        Assertions.assertEquals("FORM", authentication.get("type").getAsString());
+        var fields = authentication.getAsJsonArray("fields");
+        Assertions.assertEquals("db-user", fields.get(0).getAsJsonObject().get("defaultValue").getAsString());
+        Assertions.assertTrue(fields.get(1).getAsJsonObject().get("defaultValue").isJsonNull());
+        Assertions.assertEquals(pending, gson.fromJson(wire, DDMcpDatabaseAuthentication.Response.class));
+        Assertions.assertThrows(IllegalArgumentException.class,
+            () -> new DDMcpDatabaseAuthentication.Response(DDMcpDatabaseAuthentication.Status.CONNECTED, "Warehouse", form));
+        fields.get(1).getAsJsonObject().addProperty("defaultValue", "forbidden");
+        Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson(wire, DDMcpDatabaseAuthentication.Response.class));
+        fields.get(1).getAsJsonObject().addProperty("type", "TEXT");
+        Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson(wire, DDMcpDatabaseAuthentication.Response.class));
+        wire.remove("authentication");
+        Assertions.assertNull(gson.fromJson(wire, DDMcpDatabaseAuthentication.Response.class).authentication());
+    }
+
+    @Test
     void keepsResponseWireNamesAndAcceptsExistingAliases() {
         var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.UPPER_CAMEL_CASE).create();
         var response = new DDMcpDatabaseAuthentication.Response(DDMcpDatabaseAuthentication.Status.CONNECTED, "Warehouse");

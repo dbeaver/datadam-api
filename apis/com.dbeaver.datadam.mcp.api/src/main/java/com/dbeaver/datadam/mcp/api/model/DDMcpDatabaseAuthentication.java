@@ -22,6 +22,7 @@ import com.google.gson.annotations.SerializedName;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -78,11 +79,67 @@ public final class DDMcpDatabaseAuthentication {
         }
     }
 
+    public enum Interaction {
+        FORM
+    }
+
+    public enum FieldType {
+        TEXT, PASSWORD
+    }
+
+    public record Field(
+        @SerializedName("id") @NotNull String id,
+        @SerializedName("type") @NotNull FieldType type,
+        @SerializedName("required") boolean required,
+        @SerializedName("defaultValue") @Nullable String defaultValue
+    ) {
+        public Field {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(type, "type");
+            if (defaultValue != null && (type != FieldType.TEXT || defaultValue.isBlank() || defaultValue.length() > 1024
+                || defaultValue.contains("\r") || defaultValue.contains("\n"))) {
+                throw new IllegalArgumentException("Invalid authentication field default");
+            }
+        }
+    }
+
+    /** Only explicitly supported models and fields may cross the Desktop/browser boundary. */
+    public record Authentication(
+        @SerializedName("modelId") @NotNull String modelId,
+        @SerializedName("type") @NotNull Interaction type,
+        @SerializedName("fields") @NotNull List<Field> fields
+    ) {
+        private static final Field PASSWORD = new Field(NATIVE_USER_PASSWORD, FieldType.PASSWORD, false, null);
+
+        public Authentication {
+            fields = List.copyOf(fields);
+            if (!NATIVE_AUTH_MODEL.equals(modelId) || type != Interaction.FORM || fields.size() != 2
+                || !NATIVE_USER_NAME.equals(fields.getFirst().id()) || fields.getFirst().type() != FieldType.TEXT
+                || !fields.getFirst().required() || !PASSWORD.equals(fields.getLast())) {
+                throw new IllegalArgumentException("Unsupported database authentication form");
+            }
+        }
+
+        @NotNull
+        public static Authentication nativeForm(@Nullable String username) {
+            var user = new Field(NATIVE_USER_NAME, FieldType.TEXT, true, username);
+            return new Authentication(NATIVE_AUTH_MODEL, Interaction.FORM, List.of(user, PASSWORD));
+        }
+    }
+
     public record Response(
         @SerializedName(value = "status", alternate = "Status") @NotNull Status status,
-        @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) @Nullable String connectionName
+        @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) @Nullable String connectionName,
+        @SerializedName("authentication") @Nullable Authentication authentication
     ) {
+        public Response(@NotNull Status status, @Nullable String connectionName) {
+            this(status, connectionName, null);
+        }
+
         public Response {
+            if (authentication != null && status != Status.PENDING) {
+                throw new IllegalArgumentException("Only pending requests may describe authentication");
+            }
             Objects.requireNonNull(status, "status");
         }
     }
