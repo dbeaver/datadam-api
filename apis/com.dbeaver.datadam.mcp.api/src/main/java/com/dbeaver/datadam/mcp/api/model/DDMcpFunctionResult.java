@@ -17,6 +17,26 @@
 package com.dbeaver.datadam.mcp.api.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
+
+import java.util.Map;
 
 public record DDMcpFunctionResult(@NotNull Object value, boolean error) {
+    private static final String ERROR_CODE = "mcpErrorCode";
+    private static final String MESSAGE = "message";
+
+    @NotNull
+    public static DDMcpFunctionResult accessDenied(@NotNull String message) {
+        return new DDMcpFunctionResult(Map.of(ERROR_CODE, DDMcpFunctionErrorCode.ACCESS_DENIED.name(), MESSAGE, message), true);
+    }
+
+    @Nullable
+    public String accessDeniedMessage() {
+        if (error && value instanceof Map<?, ?> details
+            && DDMcpFunctionErrorCode.ACCESS_DENIED.name().equals(details.get(ERROR_CODE))
+            && details.get(MESSAGE) instanceof String message) {
+            return message;
+        }
+        return null;
+    }
 }

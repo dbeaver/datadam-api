@@ -28,6 +28,7 @@ import com.dbeaver.datadam.mcp.api.model.DDMcpFunctionResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListDatasourcesResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpListProjectsResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpProject;
+import com.dbeaver.datadam.mcp.api.model.DDMcpRequestContext;
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpFunctionService;
 import com.google.gson.ExclusionStrategy;
 import com.google.gson.FieldAttributes;
@@ -47,6 +48,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 class DDMcpFunctionContractTest {
     @Test
@@ -82,7 +84,7 @@ class DDMcpFunctionContractTest {
             }
         }).create();
         var args = Map.<String, Object>of("secret", "private");
-        var expected = JsonParser.parseString("{\"functionId\":\"query\"}").getAsJsonObject();
+        var expected = JsonParser.parseString("{\"functionId\":\"query\",\"requestContext\":null}").getAsJsonObject();
         Assertions.assertEquals(expected, JsonParser.parseString(codec.toJson(new DDMcpFunctionCall("query", args))));
     }
 
@@ -134,14 +136,52 @@ class DDMcpFunctionContractTest {
     }
 
     @Test
+    void readsFunctionCallsWithMissingOrNullContext() {
+        var legacy = gson.fromJson("""
+            {"functionId":"database_query","arguments":{"query":"SELECT 1"}}
+            """, DDMcpFunctionCall.class);
+        Assertions.assertEquals("database_query", legacy.functionId());
+        Assertions.assertEquals(Map.of("query", "SELECT 1"), legacy.arguments());
+        Assertions.assertNull(legacy.requestContext());
+
+        var call = new DDMcpFunctionCall(legacy.functionId(), legacy.arguments());
+        Assertions.assertNull(gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class).requestContext());
+    }
+
+    @Test
+    void legacyReadersIgnoreCallerMetadata() {
+        var context = new DDMcpRequestContext(UUID.randomUUID().toString(), UUID.randomUUID(), "127.0.0.1",
+            UUID.randomUUID(), "Example", "user@example.test");
+        var call = new DDMcpFunctionCall("listProjects", Map.of(), context);
+        var payload = gson.toJsonTree(call);
+        Assertions.assertFalse(payload.getAsJsonObject().getAsJsonObject("requestContext").has("limits"));
+        Assertions.assertEquals(call, gson.fromJson(payload, DDMcpFunctionCall.class));
+        Assertions.assertEquals(new LegacyCall("listProjects", Map.of()), gson.fromJson(payload, LegacyCall.class));
+    }
+
+    private record LegacyCall(@NotNull String functionId, @NotNull Map<String, Object> arguments) {
+    }
+
+    @Test
+    void readsCallerMetadataWithoutAccount() {
+        var userId = UUID.randomUUID();
+        var call = gson.fromJson("""
+            {"functionId":"listProjects","arguments":{},"requestContext":{"clientId":"client","userId":"%s","clientAddress":"127.0.0.1"}}
+            """.formatted(userId), DDMcpFunctionCall.class);
+        Assertions.assertEquals(new DDMcpRequestContext("client", userId, "127.0.0.1"), call.requestContext());
+    }
+
+    @Test
     void preservesMapArgumentsWithoutLosingNullsOrNumericPrecision() {
         Map<String, Object> arguments = new LinkedHashMap<>();
         arguments.put("id", new BigInteger("9007199254740993"));
         arguments.put("amount", new BigDecimal("0.1234567890123456789"));
         arguments.put("value", null);
         arguments.put("nested", Map.of("items", Arrays.asList(null, true, "text", new BigInteger("9223372036854775808"))));
-        var call = new DDMcpFunctionCall("database_query", arguments);
+        var context = new DDMcpRequestContext("client", UUID.randomUUID(), "127.0.0.1", UUID.randomUUID());
+        var call = new DDMcpFunctionCall("database_query", arguments, context);
         var decoded = gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class);
+        Assertions.assertEquals(context, decoded.requestContext());
         Assertions.assertEquals(call.functionId(), decoded.functionId());
         Assertions.assertEquals(new BigDecimal("9007199254740993"), decoded.arguments().get("id"));
         Assertions.assertEquals(new BigDecimal("0.1234567890123456789"), decoded.arguments().get("amount"));
@@ -149,6 +189,18 @@ class DDMcpFunctionContractTest {
         Assertions.assertNull(decoded.arguments().get("value"));
         Map<?, ?> nested = Assertions.assertInstanceOf(Map.class, decoded.arguments().get("nested"));
         Assertions.assertEquals(Arrays.asList(null, true, "text", new BigDecimal("9223372036854775808")), nested.get("items"));
+    }
+
+    @Test
+    void preservesAccessDenialWithoutReclassifyingToolResults() {
+        var denied = DDMcpFunctionResult.accessDenied("MCP limit reached");
+        var payload = gson.toJsonTree(denied);
+        Assertions.assertEquals(JsonParser.parseString("""
+            {"value":{"mcpErrorCode":"ACCESS_DENIED","message":"MCP limit reached"},"error":true}
+            """), payload);
+        Assertions.assertEquals("MCP limit reached", gson.fromJson(payload, DDMcpFunctionResult.class).accessDeniedMessage());
+        Assertions.assertNull(new DDMcpFunctionResult(denied.value(), false).accessDeniedMessage());
+        Assertions.assertNull(new DDMcpFunctionResult(Map.of("message", "MCP limit reached"), true).accessDeniedMessage());
     }
 
     @Test
@@ -181,8 +233,8 @@ class DDMcpFunctionContractTest {
         var datasources = new DDMcpListDatasourcesResult(List.of(
             new DDMcpDatasource("connection-1", "Connection", "project-1", "Project", "PostgreSQL", true)));
         Assertions.assertEquals(JsonParser.parseString("""
-            {"datasources":[{"id":"connection-1","name":"Connection","project_id":"project-1",
-            "project_name":"Project","database_type":"PostgreSQL","requires_manual_connection":true}]}
+            {"datasources":[{"datasourceId":"connection-1","name":"Connection","projectId":"project-1",
+            "projectName":"Project","databaseType":"PostgreSQL","requiresManualConnection":true}]}
             """), gson.toJsonTree(datasources));
         Assertions.assertEquals(datasources, gson.fromJson(gson.toJson(datasources), DDMcpListDatasourcesResult.class));
     }
