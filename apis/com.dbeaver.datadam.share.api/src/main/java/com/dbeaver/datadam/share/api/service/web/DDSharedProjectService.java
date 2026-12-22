@@ -41,7 +41,7 @@ public interface DDSharedProjectService extends DDRemoteService {
     @NotNull
     List<DDSharedProject> listProjects() throws DDShareException;
 
-    @ApiVersion(version = "26.3.2")
+    @ApiVersion(version = DDProtocolVersion.VERSION_26_3_2)
     @Nullable
     DDSharedProject getProject(@NotNull UUID projectId) throws DDShareException;
 
