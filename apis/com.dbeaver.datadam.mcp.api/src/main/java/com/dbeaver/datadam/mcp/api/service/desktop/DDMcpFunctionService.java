@@ -82,8 +82,8 @@ public interface DDMcpFunctionService extends DDRemoteService {
     DDMcpFunctionResult callFunction(@NotNull DDMcpFunctionCall call) throws DDMcpFunctionException;
 
     /**
-     * The protected Remote Dam codec attaches {@link DDMcpDatabaseAuthentication#CLIENT_BINDING_FIELD} and
-     * {@link DDMcpDatabaseAuthentication#REQUIRED_SESSION_FIELD} to the RPC payload outside tool arguments.
+     * The gateway supplies {@link DDMcpFunctionCall#clientBinding()} and {@link DDMcpFunctionCall#requiredDatabaseSession()}
+     * outside tool arguments after authorizing the request.
      * Desktop must reject a call without this binding and session.
      */
     @NotNull

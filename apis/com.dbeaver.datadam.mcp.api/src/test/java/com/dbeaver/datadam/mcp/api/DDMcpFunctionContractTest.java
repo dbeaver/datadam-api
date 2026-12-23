@@ -84,7 +84,9 @@ class DDMcpFunctionContractTest {
             }
         }).create();
         var args = Map.<String, Object>of("secret", "private");
-        var expected = JsonParser.parseString("{\"functionId\":\"query\",\"requestContext\":null}").getAsJsonObject();
+        var expected = JsonParser.parseString("""
+            {"functionId":"query","requestContext":null,"clientBinding":null,"requiredDatabaseSession":null}
+            """).getAsJsonObject();
         Assertions.assertEquals(expected, JsonParser.parseString(codec.toJson(new DDMcpFunctionCall("query", args))));
     }
 
@@ -146,6 +148,24 @@ class DDMcpFunctionContractTest {
 
         var call = new DDMcpFunctionCall(legacy.functionId(), legacy.arguments());
         Assertions.assertNull(gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class).requestContext());
+    }
+
+    @Test
+    void sessionBindingSurvivesRpcOutsideToolArguments() {
+        var id = UUID.randomUUID();
+        var call = new DDMcpFunctionCall("query", Map.of("clientBinding", "tool-value"), null, "client", id);
+        var wire = gson.toJsonTree(call).getAsJsonObject();
+        Assertions.assertEquals("client", wire.get("clientBinding").getAsString());
+        Assertions.assertEquals(id.toString(), wire.get("requiredDatabaseSession").getAsString());
+        Assertions.assertEquals(call, gson.fromJson(wire, DDMcpFunctionCall.class));
+        Assertions.assertEquals(new LegacyCall("query", call.arguments()), gson.fromJson(wire, LegacyCall.class));
+        wire.addProperty("requiredDatabaseSession", "1-1-1-1-1");
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+        wire.addProperty("requiredDatabaseSession", id.toString());
+        wire.addProperty("clientBinding", 123);
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+        wire.remove("clientBinding");
+        Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
     }
 
     @Test

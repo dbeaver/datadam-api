@@ -16,12 +16,19 @@
  */
 package com.dbeaver.datadam.mcp.api.model;
 
+import com.google.gson.JsonDeserializationContext;
+import com.google.gson.JsonDeserializer;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonPrimitive;
+import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.lang.reflect.Type;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -45,6 +52,7 @@ public final class DDMcpDatabaseAuthentication {
     private DDMcpDatabaseAuthentication() {
     }
 
+    @JsonAdapter(value = RequestReader.class, nullSafe = false)
     public record Request(
         @SerializedName("authModel") @NotNull String authModel,
         @SerializedName("functionId") @NotNull String functionId,
@@ -76,6 +84,32 @@ public final class DDMcpDatabaseAuthentication {
         @NotNull
         public String toString() {
             return "Database authentication request";
+        }
+    }
+
+    // Gson's default record reader coerces values to strings and can include credentials in constructor errors.
+    private static final class RequestReader implements JsonDeserializer<Request> {
+        @Override
+        @NotNull
+        public Request deserialize(@NotNull JsonElement json, @NotNull Type type, @NotNull JsonDeserializationContext context) {
+            if (!(json instanceof JsonObject fields) || !(fields.get("credentials") instanceof JsonObject properties)) {
+                throw new JsonParseException("Invalid database authentication request");
+            }
+            UUID id = parseRequestId(string(fields.get("requestId")));
+            if (id == null) {
+                throw new JsonParseException("Invalid database authentication request ID");
+            }
+            var credentials = new LinkedHashMap<String, String>();
+            properties.entrySet().forEach(entry -> credentials.put(entry.getKey(), string(entry.getValue())));
+            return new Request(string(fields.get("authModel")), string(fields.get("functionId")), id, credentials);
+        }
+
+        @NotNull
+        private static String string(@Nullable JsonElement value) {
+            if (value instanceof JsonPrimitive primitive && primitive.isString()) {
+                return primitive.getAsString();
+            }
+            throw new JsonParseException("Invalid database authentication field");
         }
     }
 
@@ -195,7 +229,7 @@ public final class DDMcpDatabaseAuthentication {
     }
 
     @Nullable
-    private static UUID parseRequestId(@NotNull String id) {
+    static UUID parseRequestId(@NotNull String id) {
         try {
             UUID parsed = UUID.fromString(id);
             return parsed.toString().equalsIgnoreCase(id) ? parsed : null;
