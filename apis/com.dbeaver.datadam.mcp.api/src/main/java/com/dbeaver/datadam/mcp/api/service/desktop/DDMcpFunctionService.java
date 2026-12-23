@@ -49,7 +49,7 @@ public interface DDMcpFunctionService extends DDRemoteService {
             @Override
             @NotNull
             public DDMcpFunctionResult callAuthenticatedFunction(@NotNull DDMcpFunctionCall call) throws DDMcpFunctionException {
-                return delegate.callAuthenticatedFunction(call);
+                return invoke(call, true);
             }
 
             @Override
@@ -61,8 +61,13 @@ public interface DDMcpFunctionService extends DDRemoteService {
             @Override
             @NotNull
             public DDMcpFunctionResult callFunction(@NotNull DDMcpFunctionCall call) throws DDMcpFunctionException {
+                return invoke(call, false);
+            }
+
+            @NotNull
+            private DDMcpFunctionResult invoke(@NotNull DDMcpFunctionCall call, boolean authenticated) throws DDMcpFunctionException {
                 try {
-                    return delegate.callFunction(call);
+                    return authenticated ? delegate.callAuthenticatedFunction(call) : delegate.callFunction(call);
                 } catch (DDMcpFunctionException e) {
                     if (e.getCode() != DDMcpFunctionErrorCode.ACCESS_DENIED) {
                         throw e;
