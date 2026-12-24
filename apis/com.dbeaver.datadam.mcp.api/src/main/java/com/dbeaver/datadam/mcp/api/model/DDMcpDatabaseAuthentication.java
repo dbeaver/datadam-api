@@ -52,32 +52,48 @@ public final class DDMcpDatabaseAuthentication {
     private DDMcpDatabaseAuthentication() {
     }
 
+    public enum Operation {
+        DESCRIBE, SUBMIT
+    }
+
     @JsonAdapter(value = RequestReader.class, nullSafe = false)
     public record Request(
-        @SerializedName("authModel") @NotNull String authModel,
+        @SerializedName("authModel") @Nullable String authModel,
         @SerializedName("functionId") @NotNull String functionId,
         @SerializedName("requestId") @NotNull UUID requestId,
-        @SerializedName("credentials") @NotNull Map<String, String> credentials
+        @SerializedName("credentials") @NotNull Map<String, String> credentials,
+        @SerializedName("operation") @NotNull Operation operation
     ) {
+        @NotNull
+        public static Request describe(@NotNull String functionId, @NotNull UUID requestId) {
+            return new Request(null, functionId, requestId, Map.of(), Operation.DESCRIBE);
+        }
+
+        @NotNull
+        public static Request submit(
+            @NotNull String functionId, @NotNull UUID requestId, @NotNull String modelId, @NotNull Map<String, String> values
+        ) {
+            return new Request(modelId, functionId, requestId, values, Operation.SUBMIT);
+        }
+
         public Request {
             Objects.requireNonNull(functionId, "functionId");
             Objects.requireNonNull(requestId, "requestId");
-            if (!NATIVE_AUTH_MODEL.equals(authModel)) {
-                throw new IllegalArgumentException("Unsupported database authentication model");
-            }
+            Objects.requireNonNull(operation, "operation");
             if (functionId.isBlank() || functionId.length() > 256) {
                 throw new IllegalArgumentException("Invalid database authentication function ID");
             }
-            Objects.requireNonNull(credentials, "credentials");
-            if (!credentials.isEmpty()) {
-                String username = credentials.get(NATIVE_USER_NAME);
-                String password = credentials.get(NATIVE_USER_PASSWORD);
-                if (credentials.size() != 2 || username == null || username.isBlank() || username.length() > 1024
-                    || password == null || password.length() > 4096) {
-                    throw new IllegalArgumentException("Invalid database credentials");
+            credentials = Map.copyOf(credentials);
+            if (operation == Operation.DESCRIBE) {
+                if (!credentials.isEmpty() || authModel != null) {
+                    throw new IllegalArgumentException("Invalid database authentication lookup");
+                }
+            } else {
+                switch (authModel) {
+                    case NATIVE_AUTH_MODEL -> Native.validate(credentials);
+                    case null, default -> throw new IllegalArgumentException("Unsupported database authentication model");
                 }
             }
-            credentials = Map.copyOf(credentials);
         }
 
         @Override
@@ -101,7 +117,15 @@ public final class DDMcpDatabaseAuthentication {
             }
             var credentials = new LinkedHashMap<String, String>();
             properties.entrySet().forEach(entry -> credentials.put(entry.getKey(), string(entry.getValue())));
-            return new Request(string(fields.get("authModel")), string(fields.get("functionId")), id, credentials);
+            var modelId = fields.get("authModel");
+            String model = modelId == null || modelId.isJsonNull() ? null : string(modelId);
+            String function = string(fields.get("functionId"));
+            Operation operation = switch (string(fields.get("operation"))) {
+                case "DESCRIBE" -> Operation.DESCRIBE;
+                case "SUBMIT" -> Operation.SUBMIT;
+                default -> throw new JsonParseException("Unknown database authentication operation");
+            };
+            return new Request(model, function, id, credentials, operation);
         }
 
         @NotNull
@@ -143,27 +167,46 @@ public final class DDMcpDatabaseAuthentication {
         @SerializedName("type") @NotNull Interaction type,
         @SerializedName("fields") @NotNull List<Field> fields
     ) {
-        private static final Field PASSWORD = new Field(NATIVE_USER_PASSWORD, FieldType.PASSWORD, false, null);
-
         public Authentication {
             fields = List.copyOf(fields);
-            if (!NATIVE_AUTH_MODEL.equals(modelId) || type != Interaction.FORM || fields.size() != 2
-                || !NATIVE_USER_NAME.equals(fields.getFirst().id()) || fields.getFirst().type() != FieldType.TEXT
-                || !fields.getFirst().required() || !PASSWORD.equals(fields.getLast())) {
-                throw new IllegalArgumentException("Unsupported database authentication form");
+            switch (modelId) {
+                case NATIVE_AUTH_MODEL -> Native.validate(type, fields);
+                case null, default -> throw new IllegalArgumentException("Unsupported database authentication model");
             }
         }
 
         @NotNull
         public static Authentication nativeForm(@Nullable String username) {
-            var user = new Field(NATIVE_USER_NAME, FieldType.TEXT, true, username);
-            return new Authentication(NATIVE_AUTH_MODEL, Interaction.FORM, List.of(user, PASSWORD));
+            return new Authentication(NATIVE_AUTH_MODEL, Interaction.FORM, Native.fields(username));
+        }
+    }
+
+    private static final class Native {
+        @NotNull
+        static List<Field> fields(@Nullable String username) {
+            return List.of(new Field(NATIVE_USER_NAME, FieldType.TEXT, true, username),
+                new Field(NATIVE_USER_PASSWORD, FieldType.PASSWORD, false, null));
+        }
+
+        static void validate(@NotNull Interaction type, @NotNull List<Field> fields) {
+            if (type != Interaction.FORM || fields.isEmpty() || !fields(fields.getFirst().defaultValue()).equals(fields)) {
+                throw new IllegalArgumentException("Unsupported database authentication form");
+            }
+        }
+
+        static void validate(@NotNull Map<String, String> credentials) {
+            String username = credentials.get(NATIVE_USER_NAME);
+            String password = credentials.get(NATIVE_USER_PASSWORD);
+            if (credentials.size() != 2 || username == null || username.isBlank() || username.length() > 1024
+                || password == null || password.length() > 4096) {
+                throw new IllegalArgumentException("Invalid database credentials");
+            }
         }
     }
 
     public record Response(
-        @SerializedName(value = "status", alternate = "Status") @NotNull Status status,
-        @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) @Nullable String connectionName,
+        @SerializedName("status") @NotNull Status status,
+        @SerializedName("connectionName") @Nullable String connectionName,
         @SerializedName("authentication") @Nullable Authentication authentication
     ) {
         public Response(@NotNull Status status, @Nullable String connectionName) {
@@ -171,8 +214,8 @@ public final class DDMcpDatabaseAuthentication {
         }
 
         public Response {
-            if (authentication != null && status != Status.PENDING) {
-                throw new IllegalArgumentException("Only pending requests may describe authentication");
+            if ((status == Status.PENDING) != (authentication != null)) {
+                throw new IllegalArgumentException("Authentication description required exactly for pending requests");
             }
             Objects.requireNonNull(status, "status");
         }
