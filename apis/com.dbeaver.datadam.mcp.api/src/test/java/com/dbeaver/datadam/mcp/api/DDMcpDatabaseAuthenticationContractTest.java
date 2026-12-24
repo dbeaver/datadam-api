@@ -87,7 +87,7 @@ class DDMcpDatabaseAuthenticationContractTest {
     @Test
     void pendingFormExposesOnlyTheUsernameDefault() {
         var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.UPPER_CAMEL_CASE).create();
-        var form = DDMcpDatabaseAuthentication.Authentication.nativeForm("db-user");
+        var form = DDMcpDatabaseAuthentication.Authentication.nativeForm("db-user", true);
         var pending = new DDMcpDatabaseAuthentication.Response(DDMcpDatabaseAuthentication.Status.PENDING, "Warehouse", form);
         var wire = gson.toJsonTree(pending).getAsJsonObject();
         var authentication = wire.getAsJsonObject("authentication");
@@ -95,6 +95,7 @@ class DDMcpDatabaseAuthenticationContractTest {
         Assertions.assertEquals("FORM", authentication.get("type").getAsString());
         var fields = authentication.getAsJsonArray("fields");
         Assertions.assertEquals("db-user", fields.get(0).getAsJsonObject().get("defaultValue").getAsString());
+        Assertions.assertTrue(fields.get(1).getAsJsonObject().get("required").getAsBoolean());
         Assertions.assertTrue(fields.get(1).getAsJsonObject().get("defaultValue").isJsonNull());
         Assertions.assertEquals(pending, gson.fromJson(wire, DDMcpDatabaseAuthentication.Response.class));
         Assertions.assertThrows(IllegalArgumentException.class,

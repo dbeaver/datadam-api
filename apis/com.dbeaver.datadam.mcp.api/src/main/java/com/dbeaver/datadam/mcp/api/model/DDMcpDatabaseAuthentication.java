@@ -176,20 +176,21 @@ public final class DDMcpDatabaseAuthentication {
         }
 
         @NotNull
-        public static Authentication nativeForm(@Nullable String username) {
-            return new Authentication(NATIVE_AUTH_MODEL, Interaction.FORM, Native.fields(username));
+        public static Authentication nativeForm(@Nullable String username, boolean passwordRequired) {
+            return new Authentication(NATIVE_AUTH_MODEL, Interaction.FORM, Native.fields(username, passwordRequired));
         }
     }
 
     private static final class Native {
         @NotNull
-        static List<Field> fields(@Nullable String username) {
+        static List<Field> fields(@Nullable String username, boolean passwordRequired) {
             return List.of(new Field(NATIVE_USER_NAME, FieldType.TEXT, true, username),
-                new Field(NATIVE_USER_PASSWORD, FieldType.PASSWORD, false, null));
+                new Field(NATIVE_USER_PASSWORD, FieldType.PASSWORD, passwordRequired, null));
         }
 
         static void validate(@NotNull Interaction type, @NotNull List<Field> fields) {
-            if (type != Interaction.FORM || fields.isEmpty() || !fields(fields.getFirst().defaultValue()).equals(fields)) {
+            if (type != Interaction.FORM || fields.size() != 2
+                || !fields(fields.getFirst().defaultValue(), fields.getLast().required()).equals(fields)) {
                 throw new IllegalArgumentException("Unsupported database authentication form");
             }
         }
