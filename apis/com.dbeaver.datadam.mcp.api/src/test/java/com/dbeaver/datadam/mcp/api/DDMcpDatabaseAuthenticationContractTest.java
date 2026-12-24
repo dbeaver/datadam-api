@@ -108,14 +108,24 @@ class DDMcpDatabaseAuthenticationContractTest {
     }
 
     @Test
-    void keepsResponseWireNamesAndRejectsUnknownStatus() {
+    void keepsResponseWireNamesAndAcceptsExistingAliases() {
         var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.UPPER_CAMEL_CASE).create();
         var response = new DDMcpDatabaseAuthentication.Response(DDMcpDatabaseAuthentication.Status.CONNECTED, "Warehouse");
         var type = DDMcpDatabaseAuthentication.Response.class;
         var wire = gson.toJsonTree(response).getAsJsonObject();
         Assertions.assertEquals("CONNECTED", wire.get("status").getAsString());
         Assertions.assertEquals("Warehouse", wire.get("connectionName").getAsString());
-        Assertions.assertEquals(response, gson.fromJson(wire, type));
+        for (String json : List.of(
+            wire.toString(),
+            """
+            {"status":"CONNECTED","connection_name":"Warehouse"}
+            """,
+            """
+            {"Status":"CONNECTED","ConnectionName":"Warehouse"}
+            """
+        )) {
+            Assertions.assertEquals(response, gson.fromJson(json, type));
+        }
         Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson("{}", type));
         Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson("{\"status\":\"UNKNOWN\"}", type));
     }

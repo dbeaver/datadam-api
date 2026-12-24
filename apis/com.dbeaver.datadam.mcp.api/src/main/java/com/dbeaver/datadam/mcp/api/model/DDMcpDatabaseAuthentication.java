@@ -205,8 +205,8 @@ public final class DDMcpDatabaseAuthentication {
     }
 
     public record Response(
-        @SerializedName("status") @NotNull Status status,
-        @SerializedName("connectionName") @Nullable String connectionName,
+        @SerializedName(value = "status", alternate = "Status") @NotNull Status status,
+        @SerializedName(value = "connectionName", alternate = {"connection_name", "ConnectionName"}) @Nullable String connectionName,
         @SerializedName("authentication") @Nullable Authentication authentication
     ) {
         public Response(@NotNull Status status, @Nullable String connectionName) {
