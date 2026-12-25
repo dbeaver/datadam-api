@@ -41,6 +41,7 @@ public final class DDMcpDatabaseAuthentication {
      */
     public static final String CLIENT_BINDING_FIELD = "clientBinding";
     public static final String REQUIRED_SESSION_FIELD = "requiredDatabaseSession";
+    public static final String RPC_DEADLINE_FIELD = "rpcDeadlineEpochMillis";
 
     public static final String NATIVE_AUTH_MODEL = "native";
     public static final String NATIVE_USER_NAME = "userName";
@@ -62,8 +63,16 @@ public final class DDMcpDatabaseAuthentication {
         @SerializedName("functionId") @NotNull String functionId,
         @SerializedName("requestId") @NotNull UUID requestId,
         @SerializedName("credentials") @NotNull Map<String, String> credentials,
-        @SerializedName("operation") @NotNull Operation operation
+        @SerializedName("operation") @NotNull Operation operation,
+        @SerializedName(RPC_DEADLINE_FIELD) @Nullable Long rpcDeadlineEpochMillis
     ) {
+        public Request(
+            @Nullable String authModel, @NotNull String functionId, @NotNull UUID requestId,
+            @NotNull Map<String, String> credentials, @NotNull Operation operation
+        ) {
+            this(authModel, functionId, requestId, credentials, operation, null);
+        }
+
         @NotNull
         public static Request describe(@NotNull String functionId, @NotNull UUID requestId) {
             return new Request(null, functionId, requestId, Map.of(), Operation.DESCRIBE);
@@ -125,7 +134,18 @@ public final class DDMcpDatabaseAuthentication {
                 case "SUBMIT" -> Operation.SUBMIT;
                 default -> throw new JsonParseException("Unknown database authentication operation");
             };
-            return new Request(model, function, id, credentials, operation);
+            var deadline = fields.get(RPC_DEADLINE_FIELD);
+            if (deadline == null || deadline.isJsonNull()) {
+                return new Request(model, function, id, credentials, operation);
+            }
+            if (deadline instanceof JsonPrimitive number && number.isNumber()) {
+                try {
+                    return new Request(model, function, id, credentials, operation, number.getAsBigDecimal().longValueExact());
+                } catch (ArithmeticException | NumberFormatException ignored) {
+                    // Do not include request data in the error.
+                }
+            }
+            throw new JsonParseException("Invalid database authentication deadline");
         }
 
         @NotNull
