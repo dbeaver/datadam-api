@@ -134,13 +134,17 @@ public final class DDMcpDatabaseAuthentication {
                 case "SUBMIT" -> Operation.SUBMIT;
                 default -> throw new JsonParseException("Unknown database authentication operation");
             };
-            var deadline = fields.get(RPC_DEADLINE_FIELD);
+            return new Request(model, function, id, credentials, operation, readDeadline(fields.get(RPC_DEADLINE_FIELD)));
+        }
+
+        @Nullable
+        private static Long readDeadline(@Nullable JsonElement deadline) {
             if (deadline == null || deadline.isJsonNull()) {
-                return new Request(model, function, id, credentials, operation);
+                return null;
             }
             if (deadline instanceof JsonPrimitive number && number.isNumber()) {
                 try {
-                    return new Request(model, function, id, credentials, operation, number.getAsBigDecimal().longValueExact());
+                    return number.getAsBigDecimal().longValueExact();
                 } catch (ArithmeticException | NumberFormatException ignored) {
                     // Do not include request data in the error.
                 }
