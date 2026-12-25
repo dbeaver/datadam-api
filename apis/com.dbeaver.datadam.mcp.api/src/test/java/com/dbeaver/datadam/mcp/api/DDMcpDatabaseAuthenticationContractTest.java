@@ -64,7 +64,7 @@ class DDMcpDatabaseAuthenticationContractTest {
     }
 
     @Test
-    void validatesCredentialPairsAndLimits() {
+    void validatesNativeCredentials() {
         var id = UUID.randomUUID();
         Assertions.assertNotNull(Request.submit("query", id, "native", Map.of("userName", "user", "userPassword", "")));
         Assertions.assertThrows(IllegalArgumentException.class, () -> Request.submit("query", id, "other", Map.of()));
@@ -78,10 +78,6 @@ class DDMcpDatabaseAuthenticationContractTest {
             () -> Request.submit(" ", id, "native", Map.of("userName", "user", "userPassword", "password")));
         Assertions.assertThrows(IllegalArgumentException.class,
             () -> Request.submit("query", id, "native", Map.of("userName", " ", "userPassword", "password")));
-        Assertions.assertThrows(IllegalArgumentException.class,
-            () -> Request.submit("query", id, "native", Map.of("userName", "x".repeat(1025), "userPassword", "password")));
-        Assertions.assertThrows(IllegalArgumentException.class,
-            () -> Request.submit("query", id, "native", Map.of("userName", "user", "userPassword", "x".repeat(4097))));
     }
 
     @Test

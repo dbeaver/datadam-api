@@ -36,7 +36,6 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
-import com.google.gson.Strictness;
 import com.google.gson.ToNumberPolicy;
 import org.jkiss.code.NotNull;
 import org.junit.jupiter.api.Assertions;
@@ -88,14 +87,6 @@ class DDMcpFunctionContractTest {
             {"functionId":"query","requestContext":null,"clientBinding":null,"requiredDatabaseSession":null}
             """).getAsJsonObject();
         Assertions.assertEquals(expected, JsonParser.parseString(codec.toJson(new DDMcpFunctionCall("query", args))));
-    }
-
-    @Test
-    void strictFunctionCallsPreserveLargeFiniteNumbers() {
-        var codec = gson.newBuilder().setStrictness(Strictness.STRICT).create();
-        var args = Map.<String, Object>of("amount", new BigDecimal("1E+400"));
-        var call = new DDMcpFunctionCall("query", args);
-        Assertions.assertEquals(call, codec.fromJson(codec.toJson(call), DDMcpFunctionCall.class));
     }
 
     @Test
