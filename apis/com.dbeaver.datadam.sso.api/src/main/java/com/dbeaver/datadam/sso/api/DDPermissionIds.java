@@ -19,7 +19,6 @@ package com.dbeaver.datadam.sso.api;
 /** Account permission IDs shared by the server and API clients. Permission definitions and grants remain on the server. */
 public final class DDPermissionIds {
     public static final String AUTHENTICATED = "AUTHENTICATED";
-    public static final String ACCOUNT_ADMIN = "ACCOUNT_ADMIN";
     public static final String SETTINGS_MANAGE = "SETTINGS_MANAGE";
     public static final String ACCOUNT_READ = "ACCOUNT_READ";
     public static final String REMOTE_DAM_MANAGE = "REMOTE_DAM_MANAGE";
