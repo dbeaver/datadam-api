@@ -34,6 +34,8 @@ import java.lang.reflect.Type;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -73,6 +75,7 @@ public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> 
     }.nullSafe();
 
     private final Gson gson;
+    private final ScopedValue<List<UUID>> publications = ScopedValue.newInstance();
     @Nullable
     private final DDRemoteDamStreams streams;
 
@@ -87,7 +90,11 @@ public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> 
             .registerTypeHierarchyAdapter(InputStream.class, new TypeAdapter<InputStream>() {
                 @Override
                 public void write(@NotNull JsonWriter out, @NotNull InputStream value) throws IOException {
-                    out.beginObject().name(DDRemoteDamStreamRefs.FIELD).value(streams.publish(value).toString()).endObject();
+                    UUID id = streams.publish(value);
+                    if (publications.isBound()) {
+                        publications.get().add(id);
+                    }
+                    out.beginObject().name(DDRemoteDamStreamRefs.FIELD).value(id.toString()).endObject();
                 }
 
                 @Override
@@ -108,6 +115,26 @@ public final class DDRemoteDamGsonRpcCodec implements MessagingRpcCodec<Object> 
     @Override
     @Nullable
     public Object encode(@Nullable Object value, @NotNull Type type) {
+        if (streams == null) {
+            return encodeValue(value, type);
+        }
+        List<UUID> published = new ArrayList<>();
+        try {
+            return ScopedValue.where(publications, published).call(() -> encodeValue(value, type));
+        } catch (RuntimeException | Error e) {
+            for (UUID id : published) {
+                try {
+                    streams.discard(id);
+                } catch (RuntimeException failure) {
+                    e.addSuppressed(failure);
+                }
+            }
+            throw e;
+        }
+    }
+
+    @Nullable
+    private Object encodeValue(@Nullable Object value, @NotNull Type type) {
         return gson.fromJson(gson.toJsonTree(value, Objects.requireNonNull(type)), Object.class);
     }
 

@@ -37,6 +37,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
@@ -122,6 +123,58 @@ public class MessagingRpcEndpointTest extends MessagingRpcTestSupport {
                 () -> client.proxy("echo", EchoService.class, clientCodec).echo("value"));
         }
         assertEquals(List.of("value"), clientCodec.released);
+    }
+
+    @Test
+    void releasesOnlyUndeliveredReplies() throws Exception {
+        var transport = new MemoryTransport();
+        var codec = new TestCodec();
+        codec.encoder = (value, type) -> "encoded:" + value;
+        var failed = new CompletableFuture<Void>();
+        try (var server = MessagingRpcEndpoint.open(transport, OPTIONS);
+             var service = server.register("echo", EchoService.class, value -> value, codec)) {
+            var listener = transport.listeners.keySet().iterator().next();
+            listener.onRequest(echoRequest("failed"), message -> failed);
+            listener.onRequest(echoRequest("accepted"), message -> CompletableFuture.completedFuture(null));
+            assertTrue(codec.released.isEmpty());
+
+            failed.completeExceptionally(new IllegalStateException("No longer awaiting a reply"));
+            listener.onRequest(echoRequest("rejected"), message -> {
+                throw new IllegalStateException("Send rejected");
+            });
+        }
+        assertEquals(List.of("encoded:failed", "encoded:rejected"), codec.released);
+    }
+
+    @Test
+    void releasesRepliesWhenDisconnectOrClosePreventsSending() throws Exception {
+        var transport = new MemoryTransport();
+        var codec = new TestCodec();
+        try (var server = MessagingRpcEndpoint.open(transport, OPTIONS);
+             var service = server.register("echo", EchoService.class, value -> value, codec)) {
+            codec.encoder = (value, type) -> {
+                if ("disconnect".equals(value)) {
+                    transport.disconnect();
+                } else {
+                    server.close();
+                }
+                return value;
+            };
+            for (String value : List.of("disconnect", "close")) {
+                result(async(() -> {
+                    transport.deliver("echo", echoRequest(value));
+                    return null;
+                }));
+            }
+        }
+        assertTrue(transport.sent.isEmpty());
+        assertEquals(List.of("disconnect", "close"), codec.released);
+    }
+
+    @NotNull
+    private static MessagingRequestReplyMessage<MessagingRpcMessage<Object>> echoRequest(@NotNull String value) {
+        return MessagingRequestReplyMessage.request(UUID.randomUUID(),
+            MessagingRpcMessage.request("echo(java.lang.String)", List.of(value)));
     }
 
     @Test

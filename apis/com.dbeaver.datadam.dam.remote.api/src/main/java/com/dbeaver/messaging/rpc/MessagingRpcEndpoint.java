@@ -16,6 +16,7 @@
  */
 package com.dbeaver.messaging.rpc;
 
+import com.dbeaver.messaging.requestreply.MessagingRequestHandler.Reply;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyEndpoint;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyException;
 import com.dbeaver.messaging.requestreply.MessagingRequestReplyOptions;
@@ -293,26 +294,23 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
         }
 
         @NotNull
-        private MessagingRpcMessage<P> dispatch(@NotNull Topic topic, @NotNull MessagingRpcMessage<P> request) {
+        private Reply<MessagingRpcMessage<P>> dispatch(@NotNull Topic topic, @NotNull MessagingRpcMessage<P> request) {
             if (request.type() != MessagingRpcMessage.Type.REQUEST) {
-                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
+                return failureReply(MessagingRpcMessage.Error.INVALID_REQUEST, null);
             }
             ServiceRegistration registration;
             synchronized (lock) {
-                if (closed) {
-                    return MessagingRpcMessage.failure(MessagingRpcMessage.Error.UNKNOWN_SERVICE);
-                }
-                registration = topic.registration;
+                registration = closed ? null : topic.registration;
             }
             if (registration == null) {
-                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.UNKNOWN_SERVICE);
+                return failureReply(MessagingRpcMessage.Error.UNKNOWN_SERVICE, null);
             }
             Method operation = registration.contract.operation(Objects.requireNonNull(request.operation()));
             if (operation == null) {
-                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.UNKNOWN_OPERATION);
+                return failureReply(MessagingRpcMessage.Error.UNKNOWN_OPERATION, null);
             }
             if (request.arguments().size() != operation.getParameterCount()) {
-                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
+                return failureReply(MessagingRpcMessage.Error.INVALID_REQUEST, null);
             }
             Object[] arguments = new Object[operation.getParameterCount()];
             Type[] types = operation.getGenericParameterTypes();
@@ -321,33 +319,41 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
                 for (int index = 0; index < arguments.length; index++) {
                     Object argument = registration.codec.decode(request.arguments().get(index), types[index]);
                     if (!MessagingRpcContract.accepts(parameterTypes[index], argument)) {
-                        return MessagingRpcMessage.failure(MessagingRpcMessage.Error.INVALID_REQUEST);
+                        return failureReply(MessagingRpcMessage.Error.INVALID_REQUEST, null);
                     }
                     arguments[index] = argument;
                 }
             } catch (Exception e) {
                 restoreInterruption(e);
-                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.CODEC_FAILED, MessagingRpcExceptionDetails.capture(e));
+                return failureReply(MessagingRpcMessage.Error.CODEC_FAILED, e);
             }
             Object result;
             try {
                 result = operation.invoke(registration.implementation, arguments);
             } catch (InvocationTargetException e) {
                 restoreInterruption(e.getCause());
-                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.HANDLER_FAILED,
-                    MessagingRpcExceptionDetails.capture(Objects.requireNonNullElse(e.getCause(), e)));
+                return failureReply(MessagingRpcMessage.Error.HANDLER_FAILED, Objects.requireNonNullElse(e.getCause(), e));
             } catch (ReflectiveOperationException | RuntimeException e) {
-                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.HANDLER_FAILED, MessagingRpcExceptionDetails.capture(e));
+                return failureReply(MessagingRpcMessage.Error.HANDLER_FAILED, e);
             }
             if (operation.getReturnType() == void.class) {
-                return MessagingRpcMessage.response(null);
+                return new Reply<>(MessagingRpcMessage.response(null), null);
             }
             try {
-                return MessagingRpcMessage.response(registration.codec.encode(result, operation.getGenericReturnType()));
+                var codec = registration.codec;
+                Type type = operation.getGenericReturnType();
+                P payload = codec.encode(result, type);
+                return new Reply<>(MessagingRpcMessage.response(payload), () -> codec.release(payload, type));
             } catch (Exception e) {
                 restoreInterruption(e);
-                return MessagingRpcMessage.failure(MessagingRpcMessage.Error.CODEC_FAILED, MessagingRpcExceptionDetails.capture(e));
+                return failureReply(MessagingRpcMessage.Error.CODEC_FAILED, e);
             }
+        }
+
+        @NotNull
+        private Reply<MessagingRpcMessage<P>> failureReply(@NotNull MessagingRpcMessage.Error error, @Nullable Throwable cause) {
+            var details = cause == null ? null : MessagingRpcExceptionDetails.capture(cause);
+            return new Reply<>(MessagingRpcMessage.failure(error, details), null);
         }
 
         @NotNull
@@ -423,7 +429,7 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
             MessagingRequestReplyEndpoint<MessagingRpcMessage<P>> requests = null;
             try {
                 requests = MessagingRequestReplyEndpoint.open(Objects.requireNonNull(transport.forTopic(topic.name)), options);
-                requests.handle(request -> dispatch(topic, request));
+                requests.handleReplies(request -> dispatch(topic, request));
                 synchronized (lock) {
                     topic.requests = requests;
                     topic.opening = false;

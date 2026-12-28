@@ -16,6 +16,7 @@
  */
 package com.dbeaver.messaging.requestreply;
 
+import com.dbeaver.messaging.requestreply.MessagingRequestHandler.Reply;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
@@ -147,6 +148,12 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
     @NotNull
     public MessagingSubscription handle(@NotNull MessagingRequestHandler<P> requestHandler) {
         Objects.requireNonNull(requestHandler);
+        return handleReplies(request -> new Reply<>(requestHandler.handle(request), null));
+    }
+
+    @NotNull
+    public MessagingSubscription handleReplies(@NotNull MessagingRequestHandler.Managed<P> requestHandler) {
+        Objects.requireNonNull(requestHandler);
         synchronized (lock) {
             if (closed || handler != null) {
                 throw new IllegalStateException("Request/reply handler registration is unavailable");
@@ -272,21 +279,31 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
                 }
             }
         }
-        sendReply(message.failure(rejection), replySender);
+        sendReply(new Reply<>(message.failure(rejection), null), replySender);
     }
 
     private void sendReply(
-        @NotNull MessagingRequestReplyMessage<P> message,
+        @NotNull Reply<MessagingRequestReplyMessage<P>> reply,
         @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender
     ) {
+        var message = Objects.requireNonNull(reply.payload());
         try {
             replySender.send(message).whenComplete((ignored, error) -> {
                 if (error != null) {
-                    log.log(Level.FINE, "Reply for request {0} could not be sent", message.requestId());
+                    discardReply(message.requestId(), reply);
                 }
             });
         } catch (RuntimeException e) {
-            log.log(Level.FINE, "Reply for request {0} could not be sent", message.requestId());
+            discardReply(message.requestId(), reply);
+        }
+    }
+
+    private static void discardReply(@NotNull UUID requestId, @NotNull Reply<?> reply) {
+        log.log(Level.FINE, "Reply for request {0} could not be sent", requestId);
+        try {
+            reply.discard();
+        } catch (RuntimeException e) {
+            log.log(Level.WARNING, "Could not release undelivered reply", e);
         }
     }
 
@@ -338,9 +355,9 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
     }
 
     private final class HandlerRegistration implements MessagingSubscription {
-        private final MessagingRequestHandler<P> requestHandler;
+        private final MessagingRequestHandler.Managed<P> requestHandler;
 
-        private HandlerRegistration(@NotNull MessagingRequestHandler<P> requestHandler) {
+        private HandlerRegistration(@NotNull MessagingRequestHandler.Managed<P> requestHandler) {
             this.requestHandler = requestHandler;
         }
 
@@ -356,14 +373,14 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
 
     private final class Incoming implements Runnable {
         private final MessagingRequestReplyMessage<P> message;
-        private final MessagingRequestHandler<P> requestHandler;
+        private final MessagingRequestHandler.Managed<P> requestHandler;
         private final MessagingRequestReplyTransport.ReplySender<P> replySender;
         private final long acceptedGeneration;
         private final FutureTask<Void> task;
 
         private Incoming(
             @NotNull MessagingRequestReplyMessage<P> message,
-            @NotNull MessagingRequestHandler<P> requestHandler,
+            @NotNull MessagingRequestHandler.Managed<P> requestHandler,
             @NotNull MessagingRequestReplyTransport.ReplySender<P> replySender,
             long acceptedGeneration
         ) {
@@ -389,22 +406,26 @@ public final class MessagingRequestReplyEndpoint<P> implements AutoCloseable {
         }
 
         private void process() {
-            MessagingRequestReplyMessage<P> reply;
+            Reply<MessagingRequestReplyMessage<P>> reply;
             try {
-                reply = message.response(requestHandler.handle(Objects.requireNonNull(message.payload())));
+                var result = requestHandler.handle(Objects.requireNonNull(message.payload()));
+                reply = new Reply<>(message.response(result.payload()), result.onDiscard());
             } catch (Exception e) {
                 if (e instanceof InterruptedException) {
                     Thread.currentThread().interrupt();
                 }
-                reply = message.failure(MessagingRequestReplyMessage.Error.HANDLER_FAILED);
+                reply = new Reply<>(message.failure(MessagingRequestReplyMessage.Error.HANDLER_FAILED), null);
             }
+            boolean deliver;
             synchronized (lock) {
-                if (closed || acceptedGeneration != generation) {
-                    return;
-                }
+                deliver = !closed && acceptedGeneration == generation;
                 incoming.remove(message.requestId(), this);
             }
-            sendReply(reply, replySender);
+            if (deliver) {
+                sendReply(reply, replySender);
+            } else {
+                discardReply(message.requestId(), reply);
+            }
         }
     }
 }
