@@ -105,6 +105,28 @@ class DDMcpDatabaseAuthenticationContractTest {
     }
 
     @Test
+    void formAndRequestUseTheSamePasswordLimits() {
+        var nativeForm = DDMcpDatabaseAuthentication.Authentication.nativeForm(null, true);
+        var propertyForm = new DDMcpDatabaseAuthentication.Authentication(
+            "properties:example", DDMcpDatabaseAuthentication.Interaction.FORM,
+            List.of(new DDMcpDatabaseAuthentication.Field(
+                "userPassword", DDMcpDatabaseAuthentication.FieldType.PASSWORD, true, null, "Password", null))
+        );
+        var id = UUID.randomUUID();
+        var atLimit = Map.of("userName", "user", "userPassword", "x".repeat(4096));
+        var tooLong = Map.of("userName", "user", "userPassword", "x".repeat(4097));
+        Assertions.assertTrue(nativeForm.accepts(atLimit));
+        Assertions.assertDoesNotThrow(() -> Request.submit("query", id, nativeForm.modelId(), atLimit));
+        Assertions.assertFalse(nativeForm.accepts(tooLong));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> Request.submit("query", id, nativeForm.modelId(), tooLong));
+
+        var token = Map.of("userPassword", "x".repeat(8192));
+        Assertions.assertTrue(propertyForm.accepts(token));
+        Assertions.assertDoesNotThrow(() -> Request.submit("query", id, propertyForm.modelId(), token));
+        Assertions.assertFalse(propertyForm.accepts(Map.of("userPassword", "x".repeat(8193))));
+    }
+
+    @Test
     void validatesNativeCredentials() {
         var id = UUID.randomUUID();
         Assertions.assertNotNull(Request.submit("query", id, "native", Map.of("userName", "user", "userPassword", "")));

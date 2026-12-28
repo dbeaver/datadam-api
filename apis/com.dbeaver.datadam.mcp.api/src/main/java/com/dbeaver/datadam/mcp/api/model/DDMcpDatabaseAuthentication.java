@@ -254,6 +254,9 @@ public final class DDMcpDatabaseAuthentication {
         }
 
         public boolean accepts(@NotNull Map<String, String> credentials) {
+            if (NATIVE_AUTH_MODEL.equals(modelId) && !Native.acceptsPassword(credentials.get(NATIVE_USER_PASSWORD))) {
+                return false;
+            }
             return credentials.size() == fields.size() && fields.stream().allMatch(field -> field.accepts(credentials.get(field.id())));
         }
 
@@ -277,11 +280,15 @@ public final class DDMcpDatabaseAuthentication {
             }
         }
 
+        static boolean acceptsPassword(@Nullable String password) {
+            return password != null && password.length() <= 4096;
+        }
+
         static void validate(@NotNull Map<String, String> credentials) {
             String username = credentials.get(NATIVE_USER_NAME);
             String password = credentials.get(NATIVE_USER_PASSWORD);
             if (credentials.size() != 2 || username == null || username.isBlank() || username.length() > 1024
-                || password == null || password.length() > 4096) {
+                || !acceptsPassword(password)) {
                 throw new IllegalArgumentException("Invalid database credentials");
             }
         }
