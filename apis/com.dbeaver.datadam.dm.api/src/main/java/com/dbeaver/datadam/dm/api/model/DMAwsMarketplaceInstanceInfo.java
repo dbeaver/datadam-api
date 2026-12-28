@@ -18,12 +18,23 @@
 package com.dbeaver.datadam.dm.api.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 public record DMAwsMarketplaceInstanceInfo(
     @NotNull String agreementId,
     @NotNull String accountId,
     @NotNull String instanceId,
     @NotNull String regionId,
-    @NotNull String productId
+    @NotNull String productId,
+    @Nullable String licenseFormat
 ) {
+    public DMAwsMarketplaceInstanceInfo(
+        @NotNull String agreementId,
+        @NotNull String accountId,
+        @NotNull String instanceId,
+        @NotNull String regionId,
+        @NotNull String productId
+    ) {
+        this(agreementId, accountId, instanceId, regionId, productId, null);
+    }
 }

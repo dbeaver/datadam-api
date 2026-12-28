@@ -18,9 +18,17 @@
 package com.dbeaver.datadam.dm.api.model;
 
 import org.jkiss.code.NotNull;
+import org.jkiss.code.Nullable;
 
 public record DMGcpMarketplaceInstanceInfo(
     @NotNull String identityToken,
-    @NotNull String productId
+    @NotNull String productId,
+    @Nullable String licenseFormat
 ) {
+    public DMGcpMarketplaceInstanceInfo(
+        @NotNull String identityToken,
+        @NotNull String productId
+    ) {
+        this(identityToken, productId, null);
+    }
 }
