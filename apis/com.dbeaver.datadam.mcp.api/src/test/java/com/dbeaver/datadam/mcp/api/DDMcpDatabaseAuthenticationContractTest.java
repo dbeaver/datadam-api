@@ -105,6 +105,23 @@ class DDMcpDatabaseAuthenticationContractTest {
     }
 
     @Test
+    void handlesEmptyInputAccordingToFieldType() {
+        var text = new DDMcpDatabaseAuthentication.Field("name", DDMcpDatabaseAuthentication.FieldType.TEXT, false, null);
+        var choice = new DDMcpDatabaseAuthentication.Field(
+            "mode", DDMcpDatabaseAuthentication.FieldType.SELECT, false, null, "Mode", List.of("Full"));
+        var password = new DDMcpDatabaseAuthentication.Field("secret", DDMcpDatabaseAuthentication.FieldType.PASSWORD, true, null);
+        var flag = new DDMcpDatabaseAuthentication.Field("flag", DDMcpDatabaseAuthentication.FieldType.BOOLEAN, false, null);
+
+        Assertions.assertTrue(text.accepts(""));
+        Assertions.assertFalse(text.accepts("\n"));
+        Assertions.assertTrue(choice.accepts(""));
+        Assertions.assertFalse(choice.accepts(" "));
+        Assertions.assertFalse(password.accepts(""));
+        Assertions.assertTrue(password.accepts(" "));
+        Assertions.assertFalse(flag.accepts(""));
+    }
+
+    @Test
     void formAndRequestUseTheSamePasswordLimits() {
         var nativeForm = DDMcpDatabaseAuthentication.Authentication.nativeForm(null, true);
         var propertyForm = new DDMcpDatabaseAuthentication.Authentication(

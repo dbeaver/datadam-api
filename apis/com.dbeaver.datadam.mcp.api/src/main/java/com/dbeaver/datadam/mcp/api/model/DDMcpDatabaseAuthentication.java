@@ -213,24 +213,32 @@ public final class DDMcpDatabaseAuthentication {
                 throw new IllegalArgumentException("Invalid database authentication options");
             }
             if (defaultValue != null && !(type == FieldType.TEXT && NATIVE_USER_NAME.equals(id) && validText(defaultValue, 1024))
-                && !(type == FieldType.BOOLEAN && ("true".equals(defaultValue) || "false".equals(defaultValue)))) {
+                && !(type == FieldType.BOOLEAN && isBooleanValue(defaultValue))) {
                 throw new IllegalArgumentException("Invalid authentication field default");
             }
         }
 
         private static boolean validText(@NotNull String value, int limit) {
-            return !value.isBlank() && value.length() <= limit && !value.contains("\r") && !value.contains("\n");
+            return !value.isBlank() && isSingleLine(value, limit);
+        }
+
+        private static boolean isBooleanValue(@NotNull String value) {
+            return "true".equals(value) || "false".equals(value);
+        }
+
+        private static boolean isSingleLine(@NotNull String value, int limit) {
+            return value.length() <= limit && !value.contains("\r") && !value.contains("\n");
         }
 
         public boolean accepts(@Nullable String value) {
-            if (value == null || required && (type == FieldType.PASSWORD ? value.isEmpty() : value.isBlank())) {
+            if (value == null) {
                 return false;
             }
             return switch (type) {
-                case TEXT -> value.length() <= 1024 && !value.contains("\r") && !value.contains("\n");
-                case PASSWORD -> value.length() <= 8192;
-                case BOOLEAN -> "true".equals(value) || "false".equals(value);
-                case SELECT -> options.contains(value) || !required && value.isEmpty();
+                case TEXT -> required ? validText(value, 1024) : isSingleLine(value, 1024);
+                case PASSWORD -> value.length() <= 8192 && (!required || !value.isEmpty());
+                case BOOLEAN -> isBooleanValue(value);
+                case SELECT -> value.isEmpty() ? !required : options.contains(value);
             };
         }
     }
