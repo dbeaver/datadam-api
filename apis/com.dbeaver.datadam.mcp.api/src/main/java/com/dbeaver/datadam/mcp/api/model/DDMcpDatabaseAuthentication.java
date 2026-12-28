@@ -28,11 +28,13 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.lang.reflect.Type;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 public final class DDMcpDatabaseAuthentication {
     /**
@@ -46,6 +48,10 @@ public final class DDMcpDatabaseAuthentication {
     public static final String NATIVE_AUTH_MODEL = "native";
     public static final String NATIVE_USER_NAME = "userName";
     public static final String NATIVE_USER_PASSWORD = "userPassword";
+
+    public static final String PROPERTY_MODEL_PREFIX = "properties:";
+    private static final Pattern ID = Pattern.compile("[a-zA-Z][a-zA-Z0-9_.-]{0,127}");
+    private static final int MAX_FIELDS = 32;
 
     private static final String CHALLENGE_ID_FIELD = "databaseAuthenticationRequestId";
     private static final String AUTHENTICATED_RESUME_FIELD = "authenticatedResume";
@@ -98,9 +104,11 @@ public final class DDMcpDatabaseAuthentication {
                     throw new IllegalArgumentException("Invalid database authentication lookup");
                 }
             } else {
-                switch (authModel) {
-                    case NATIVE_AUTH_MODEL -> Native.validate(credentials);
-                    case null, default -> throw new IllegalArgumentException("Unsupported database authentication model");
+                if (NATIVE_AUTH_MODEL.equals(authModel)) {
+                    Native.validate(credentials);
+                } else if (!isPropertyModel(authModel) || credentials.isEmpty() || credentials.size() > MAX_FIELDS
+                    || credentials.entrySet().stream().anyMatch(e -> !validId(e.getKey()) || e.getValue().length() > 8192)) {
+                    throw new IllegalArgumentException("Invalid database authentication properties");
                 }
             }
         }
@@ -165,27 +173,68 @@ public final class DDMcpDatabaseAuthentication {
         FORM
     }
 
+    private static boolean isPropertyModel(@Nullable String modelId) {
+        return modelId != null && modelId.startsWith(PROPERTY_MODEL_PREFIX)
+            && validId(modelId.substring(PROPERTY_MODEL_PREFIX.length()))
+            && !modelId.equals(PROPERTY_MODEL_PREFIX + NATIVE_AUTH_MODEL);
+    }
+
+    private static boolean validId(@NotNull String id) {
+        return ID.matcher(id).matches() && !"constructor".equals(id) && !"prototype".equals(id);
+    }
+
     public enum FieldType {
-        TEXT, PASSWORD
+        TEXT, PASSWORD, BOOLEAN, SELECT
     }
 
     public record Field(
         @SerializedName("id") @NotNull String id,
         @SerializedName("type") @NotNull FieldType type,
         @SerializedName("required") boolean required,
-        @SerializedName("defaultValue") @Nullable String defaultValue
+        @SerializedName("defaultValue") @Nullable String defaultValue,
+        @SerializedName("label") @Nullable String label,
+        @SerializedName("options") @Nullable List<String> options
     ) {
+        public Field(@NotNull String id, @NotNull FieldType type, boolean required, @Nullable String defaultValue) {
+            this(id, type, required, defaultValue, null, null);
+        }
+
         public Field {
-            Objects.requireNonNull(id, "id");
             Objects.requireNonNull(type, "type");
-            if (defaultValue != null && (type != FieldType.TEXT || defaultValue.isBlank() || defaultValue.length() > 1024
-                || defaultValue.contains("\r") || defaultValue.contains("\n"))) {
+            if (!validId(id) || label != null && !validText(label, 128)) {
+                throw new IllegalArgumentException("Invalid database authentication field");
+            }
+            if (options != null) {
+                options = List.copyOf(options);
+            }
+            if (type == FieldType.SELECT ? options == null || options.isEmpty() || options.size() > 64
+                || new HashSet<>(options).size() != options.size() || options.stream().anyMatch(value -> !validText(value, 128))
+                : options != null) {
+                throw new IllegalArgumentException("Invalid database authentication options");
+            }
+            if (defaultValue != null && !(type == FieldType.TEXT && NATIVE_USER_NAME.equals(id) && validText(defaultValue, 1024))
+                && !(type == FieldType.BOOLEAN && ("true".equals(defaultValue) || "false".equals(defaultValue)))) {
                 throw new IllegalArgumentException("Invalid authentication field default");
             }
         }
+
+        private static boolean validText(@NotNull String value, int limit) {
+            return !value.isBlank() && value.length() <= limit && !value.contains("\r") && !value.contains("\n");
+        }
+
+        public boolean accepts(@Nullable String value) {
+            if (value == null || required && (type == FieldType.PASSWORD ? value.isEmpty() : value.isBlank())) {
+                return false;
+            }
+            return switch (type) {
+                case TEXT -> value.length() <= 1024 && !value.contains("\r") && !value.contains("\n");
+                case PASSWORD -> value.length() <= 8192;
+                case BOOLEAN -> "true".equals(value) || "false".equals(value);
+                case SELECT -> options.contains(value) || !required && value.isEmpty();
+            };
+        }
     }
 
-    /** Only explicitly supported models and fields may cross the Desktop/browser boundary. */
     public record Authentication(
         @SerializedName("modelId") @NotNull String modelId,
         @SerializedName("type") @NotNull Interaction type,
@@ -193,10 +242,19 @@ public final class DDMcpDatabaseAuthentication {
     ) {
         public Authentication {
             fields = List.copyOf(fields);
-            switch (modelId) {
-                case NATIVE_AUTH_MODEL -> Native.validate(type, fields);
-                case null, default -> throw new IllegalArgumentException("Unsupported database authentication model");
+            if (NATIVE_AUTH_MODEL.equals(modelId)) {
+                Native.validate(type, fields);
+            } else if (!isPropertyModel(modelId) || type != Interaction.FORM || fields.isEmpty() || fields.size() > MAX_FIELDS
+                || fields.stream().map(Field::id).distinct().count() != fields.size()
+                || fields.stream().noneMatch(field -> field.type() == FieldType.PASSWORD)
+                || fields.stream().anyMatch(field -> field.label() == null
+                    || field.type() != FieldType.BOOLEAN && field.defaultValue() != null)) {
+                throw new IllegalArgumentException("Unsupported database authentication form");
             }
+        }
+
+        public boolean accepts(@NotNull Map<String, String> credentials) {
+            return credentials.size() == fields.size() && fields.stream().allMatch(field -> field.accepts(credentials.get(field.id())));
         }
 
         @NotNull

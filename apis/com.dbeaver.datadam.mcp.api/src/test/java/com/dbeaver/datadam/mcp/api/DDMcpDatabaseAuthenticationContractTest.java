@@ -64,6 +64,47 @@ class DDMcpDatabaseAuthenticationContractTest {
     }
 
     @Test
+    void propertyFormsValidateTheExactSetOfFieldsWithoutPublishingSecrets() {
+        var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.UPPER_CAMEL_CASE).create();
+        var fields = List.of(
+            new DDMcpDatabaseAuthentication.Field("identity", DDMcpDatabaseAuthentication.FieldType.TEXT, true, null, "Identity", null),
+            new DDMcpDatabaseAuthentication.Field("secret", DDMcpDatabaseAuthentication.FieldType.PASSWORD, true, null, "Secret", null),
+            new DDMcpDatabaseAuthentication.Field(
+                "region", DDMcpDatabaseAuthentication.FieldType.SELECT, true, null, "Region", List.of("East", "West")),
+            new DDMcpDatabaseAuthentication.Field("flag", DDMcpDatabaseAuthentication.FieldType.BOOLEAN, true, "true", "Flag", null)
+        );
+        var form = new DDMcpDatabaseAuthentication.Authentication(
+            "properties:example", DDMcpDatabaseAuthentication.Interaction.FORM, fields);
+        var values = Map.of("identity", "app", "secret", "fixture-secret", "flag", "false", "region", "West");
+        var request = Request.submit("query", UUID.randomUUID(), form.modelId(), values);
+        Assertions.assertEquals(request, gson.fromJson(gson.toJson(request), Request.class));
+        Assertions.assertEquals(form, gson.fromJson(gson.toJson(form), form.getClass()));
+        Assertions.assertFalse(request.toString().contains("fixture-secret"));
+        Assertions.assertTrue(form.accepts(values));
+        for (String key : values.keySet()) {
+            var invalid = new java.util.HashMap<>(values);
+            invalid.remove(key);
+            Assertions.assertFalse(form.accepts(invalid));
+            invalid.put("extra", "x");
+            Assertions.assertFalse(form.accepts(invalid));
+            invalid.remove("extra");
+            invalid.put(key, "");
+            Assertions.assertFalse(form.accepts(invalid));
+        }
+        Assertions.assertFalse(fields.get(2).accepts("other"));
+        Assertions.assertFalse(fields.get(3).accepts("1"));
+        var changed = new java.util.HashMap<>(values);
+        changed.put("authType", "interactive");
+        Assertions.assertFalse(form.accepts(changed));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new DDMcpDatabaseAuthentication.Authentication(
+            form.modelId(), form.type(), List.of(fields.get(1), fields.get(1))));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> Request.submit("query", UUID.randomUUID(),
+            form.modelId(), Map.of("secret", "x".repeat(8193))));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> Request.submit("query", UUID.randomUUID(),
+            "properties:native", values));
+    }
+
+    @Test
     void validatesNativeCredentials() {
         var id = UUID.randomUUID();
         Assertions.assertNotNull(Request.submit("query", id, "native", Map.of("userName", "user", "userPassword", "")));
