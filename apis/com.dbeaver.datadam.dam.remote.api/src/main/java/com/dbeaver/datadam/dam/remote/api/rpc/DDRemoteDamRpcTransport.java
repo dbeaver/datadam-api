@@ -16,7 +16,6 @@
  */
 package com.dbeaver.datadam.dam.remote.api.rpc;
 
-import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamCaller;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamMessage;
 import com.dbeaver.datadam.dam.remote.api.model.DDRemoteDamPayload;
 import com.dbeaver.datadam.dam.remote.api.requestreply.DDRemoteDamRequestReplyTransport;
@@ -111,7 +110,7 @@ public final class DDRemoteDamRpcTransport implements MessagingRequestReplyTrans
         if (requestExecutor == null) {
             delegate.executeRequest(request);
         } else {
-            requestExecutor.execute(DDRemoteDamCaller.bind(request));
+            requestExecutor.execute(request);
         }
     }
 
