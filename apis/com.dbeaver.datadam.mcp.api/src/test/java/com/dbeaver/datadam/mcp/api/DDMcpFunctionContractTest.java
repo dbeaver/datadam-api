@@ -30,8 +30,11 @@ import com.dbeaver.datadam.mcp.api.model.DDMcpListProjectsResult;
 import com.dbeaver.datadam.mcp.api.model.DDMcpProject;
 import com.dbeaver.datadam.mcp.api.model.DDMcpRequestContext;
 import com.dbeaver.datadam.mcp.api.service.desktop.DDMcpFunctionService;
+import com.google.gson.ExclusionStrategy;
+import com.google.gson.FieldAttributes;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.google.gson.ToNumberPolicy;
 import org.jkiss.code.NotNull;
@@ -57,6 +60,34 @@ class DDMcpFunctionContractTest {
     }
 
     private final Gson gson = new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
+
+    @Test
+    void rawFunctionCallRejectsDuplicateArgumentKeys() {
+        var wire = """
+            {"functionId":"query","arguments":{"limit":10,"limit":20}}
+            """;
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+    }
+
+    @Test
+    void functionCallHonorsClassSpecificArgumentExclusion() {
+        var codec = gson.newBuilder().addSerializationExclusionStrategy(new ExclusionStrategy() {
+            @Override
+            public boolean shouldSkipField(@NotNull FieldAttributes field) {
+                return field.getDeclaringClass() == DDMcpFunctionCall.class && field.getName().equals("arguments");
+            }
+
+            @Override
+            public boolean shouldSkipClass(@NotNull Class<?> type) {
+                return false;
+            }
+        }).create();
+        var args = Map.<String, Object>of("secret", "private");
+        var expected = JsonParser.parseString("""
+            {"functionId":"query","requestContext":null,"clientBinding":null,"requiredDatabaseSession":null}
+            """).getAsJsonObject();
+        Assertions.assertEquals(expected, JsonParser.parseString(codec.toJson(new DDMcpFunctionCall("query", args))));
+    }
 
     @Test
     void preservesTypedParametersAndOptionalDescription() {
@@ -108,6 +139,24 @@ class DDMcpFunctionContractTest {
 
         var call = new DDMcpFunctionCall(legacy.functionId(), legacy.arguments());
         Assertions.assertNull(gson.fromJson(gson.toJson(call), DDMcpFunctionCall.class).requestContext());
+    }
+
+    @Test
+    void sessionBindingSurvivesRpcOutsideToolArguments() {
+        var id = UUID.randomUUID();
+        var call = new DDMcpFunctionCall("query", Map.of("clientBinding", "tool-value"), null, "client", id);
+        var wire = gson.toJsonTree(call).getAsJsonObject();
+        Assertions.assertEquals("client", wire.get("clientBinding").getAsString());
+        Assertions.assertEquals(id.toString(), wire.get("requiredDatabaseSession").getAsString());
+        Assertions.assertEquals(call, gson.fromJson(wire, DDMcpFunctionCall.class));
+        Assertions.assertEquals(new LegacyCall("query", call.arguments()), gson.fromJson(wire, LegacyCall.class));
+        wire.addProperty("requiredDatabaseSession", "1-1-1-1-1");
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+        wire.addProperty("requiredDatabaseSession", id.toString());
+        wire.addProperty("clientBinding", 123);
+        Assertions.assertThrows(JsonParseException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
+        wire.remove("clientBinding");
+        Assertions.assertThrows(RuntimeException.class, () -> gson.fromJson(wire, DDMcpFunctionCall.class));
     }
 
     @Test
