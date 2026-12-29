@@ -327,6 +327,15 @@ public final class MessagingRpcEndpoint implements AutoCloseable {
                 restoreInterruption(e);
                 return failureReply(MessagingRpcMessage.Error.CODEC_FAILED, e);
             }
+            return invokeService(registration, operation, arguments);
+        }
+
+        @NotNull
+        private Reply<MessagingRpcMessage<P>> invokeService(
+            @NotNull ServiceRegistration registration,
+            @NotNull Method operation,
+            @NotNull Object[] arguments
+        ) {
             Object result;
             try {
                 result = operation.invoke(registration.implementation, arguments);
