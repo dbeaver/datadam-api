@@ -73,11 +73,13 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
     @Override
     @NotNull
     public UUID publish(@NotNull InputStream input) {
-        if (sources.size() >= maxStreams) {
-            IOUtils.close(input);
-            throw new IllegalStateException("Too many active streams");
+        synchronized (sources) {
+            if (sources.size() < maxStreams) {
+                return new Source(input).publish();
+            }
         }
-        return new Source(input).publish();
+        IOUtils.close(input);
+        throw new IllegalStateException("Too many active streams");
     }
 
     @Override
@@ -158,7 +160,10 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
     }
 
     private boolean drop(@NotNull UUID id) {
-        var source = sources.remove(id);
+        Source source;
+        synchronized (sources) {
+            source = sources.remove(id);
+        }
         if (source == null) {
             return false;
         }

@@ -24,14 +24,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Random;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -50,6 +55,37 @@ class DDRemoteDamStreamEndpointTest {
         },
         1,
         Duration.ofMillis(500));
+
+    @Test
+    @Timeout(3)
+    void onlyOneConcurrentPublisherCanClaimTheLastSlot() throws Exception {
+        int publishers = 8;
+        var start = new CyclicBarrier(publishers);
+        Callable<Boolean> publish = () -> {
+            var input = InputStream.nullInputStream();
+            start.await(1, TimeUnit.SECONDS);
+            try {
+                endpoint.publish(input);
+                return true;
+            } catch (IllegalStateException e) {
+                Assertions.assertThrows(IOException.class, input::read);
+                return false;
+            }
+        };
+
+        try (var executor = Executors.newFixedThreadPool(publishers)) {
+            for (int round = 0; round < 10; round++) {
+                int accepted = 0;
+                for (var result : executor.invokeAll(Collections.nCopies(publishers, publish))) {
+                    if (result.get()) {
+                        accepted++;
+                    }
+                }
+                endpoint.reset();
+                Assertions.assertEquals(1, accepted);
+            }
+        }
+    }
 
     @Test
     @Timeout(3)
