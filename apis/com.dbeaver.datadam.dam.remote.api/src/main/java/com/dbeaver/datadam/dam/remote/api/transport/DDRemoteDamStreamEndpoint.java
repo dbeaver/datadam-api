@@ -37,16 +37,16 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 
 public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
-    private static final Duration CLAIM_TIMEOUT = Duration.ofMinutes(5);
+    private static final Duration PULL_TIMEOUT = Duration.ofMinutes(5);
     private static final Duration CHUNK_TIMEOUT = Duration.ofMinutes(1);
 
     private final Function<DDRemoteDamMessage, CompletionStage<Void>> messages;
     private final Function<ByteBuffer, CompletionStage<Void>> frames;
     private final int maxStreams;
+    private final Duration pullTimeout;
     private final Map<UUID, Source> sources = new ConcurrentHashMap<>();
     private final Map<UUID, BlockingQueue<CompletableFuture<ByteBuffer>>> reads = new ConcurrentHashMap<>();
 
@@ -55,9 +55,19 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
         @NotNull Function<ByteBuffer, CompletionStage<Void>> frames,
         int maxStreams
     ) {
+        this(messages, frames, maxStreams, PULL_TIMEOUT);
+    }
+
+    DDRemoteDamStreamEndpoint(
+        @NotNull Function<DDRemoteDamMessage, CompletionStage<Void>> messages,
+        @NotNull Function<ByteBuffer, CompletionStage<Void>> frames,
+        int maxStreams,
+        @NotNull Duration pullTimeout
+    ) {
         this.messages = messages;
         this.frames = frames;
         this.maxStreams = maxStreams;
+        this.pullTimeout = pullTimeout;
     }
 
     @Override
@@ -67,15 +77,7 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
             IOUtils.close(input);
             throw new IllegalStateException("Too many active streams");
         }
-        var id = UUID.randomUUID();
-        var claim = new CompletableFuture<Void>();
-        sources.put(id, new Source(input, claim, new AtomicInteger()));
-        claim.orTimeout(CLAIM_TIMEOUT.toNanos(), TimeUnit.NANOSECONDS).whenComplete((ignored, timeout) -> {
-            if (timeout != null) {
-                drop(id);
-            }
-        });
-        return id;
+        return new Source(input).publish();
     }
 
     @Override
@@ -119,9 +121,7 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
             send(Command.ABORT, id);
             return;
         }
-        source.claim().complete(null);
-        var pulls = source.pulls();
-        if (pulls.get() <= DDRemoteDamStreamProtocol.WINDOW && pulls.getAndIncrement() == 0) {
+        if (source.pull()) {
             Thread.startVirtualThread(() -> serve(id, source));
         }
     }
@@ -129,7 +129,7 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
     private void serve(@NotNull UUID id, @NotNull Source source) {
         try {
             do {
-                byte[] data = source.input().readNBytes(DDRemoteDamStreamProtocol.MAX_CHUNK_BYTES);
+                byte[] data = source.input.readNBytes(DDRemoteDamStreamProtocol.MAX_CHUNK_BYTES);
                 if (sources.get(id) != source) {
                     return;
                 }
@@ -139,11 +139,9 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
                     return;
                 }
                 frames.apply(DDRemoteDamStreamProtocol.encodeChunk(id, data)).toCompletableFuture().join();
-            } while (source.pulls().decrementAndGet() > 0);
+            } while (source.chunkSent());
         } catch (IOException | RuntimeException e) {
-            if (drop(id)) {
-                send(Command.ABORT, id);
-            }
+            discard(id);
         }
     }
 
@@ -164,8 +162,8 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
         if (source == null) {
             return false;
         }
-        source.claim().complete(null);
-        IOUtils.close(source.input());
+        source.stopWaiting();
+        IOUtils.close(source.input);
         return true;
     }
 
@@ -174,7 +172,56 @@ public final class DDRemoteDamStreamEndpoint implements DDRemoteDamStreams {
         return messages.apply(DDRemoteDamStreamProtocol.encode(command, id));
     }
 
-    private record Source(@NotNull InputStream input, @NotNull CompletableFuture<Void> claim, @NotNull AtomicInteger pulls) {
+    private final class Source {
+        private final UUID id = UUID.randomUUID();
+        private final InputStream input;
+        private CompletableFuture<Void> waiting;
+        private int pulls;
+
+        private Source(@NotNull InputStream input) {
+            this.input = input;
+        }
+
+        @NotNull
+        private synchronized UUID publish() {
+            sources.put(id, this);
+            waitForPull();
+            return id;
+        }
+
+        private synchronized boolean pull() {
+            if (pulls == 0 && !waiting.complete(null)) {
+                return false;
+            }
+            if (pulls > DDRemoteDamStreamProtocol.WINDOW) {
+                return false;
+            }
+            pulls++;
+            return pulls == 1;
+        }
+
+        private synchronized boolean chunkSent() {
+            if (sources.get(id) != this) {
+                return false;
+            }
+            if (--pulls > 0) {
+                return true;
+            }
+            waitForPull();
+            return false;
+        }
+
+        private void waitForPull() {
+            waiting = new CompletableFuture<>();
+            waiting.orTimeout(pullTimeout.toNanos(), TimeUnit.NANOSECONDS).exceptionallyAsync(timeout -> {
+                discard(id);
+                return null;
+            });
+        }
+
+        private synchronized void stopWaiting() {
+            waiting.complete(null);
+        }
     }
 
     private final class Incoming extends InputStream {

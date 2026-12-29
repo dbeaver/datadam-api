@@ -16,18 +16,84 @@
  */
 package com.dbeaver.datadam.dam.remote.api.transport;
 
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Chunk;
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Command;
+import com.dbeaver.datadam.dam.remote.api.transport.DDRemoteDamStreamProtocol.Control;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.time.Duration;
 import java.util.Arrays;
 import java.util.Random;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 class DDRemoteDamStreamEndpointTest {
+    private final BlockingQueue<Control> controls = new LinkedBlockingQueue<>();
+    private final BlockingQueue<Chunk> chunks = new LinkedBlockingQueue<>();
+    private final DDRemoteDamStreamEndpoint endpoint = new DDRemoteDamStreamEndpoint(
+        message -> {
+            controls.add(DDRemoteDamStreamProtocol.decode(message));
+            return CompletableFuture.completedFuture(null);
+        },
+        frame -> {
+            chunks.add(DDRemoteDamStreamProtocol.decodeChunk(frame));
+            return CompletableFuture.completedFuture(null);
+        },
+        1,
+        Duration.ofMillis(500));
+
+    @Test
+    @Timeout(3)
+    void abortsAnAbandonedSourceAndReleasesItsSlotAfterTheLastPull() throws Exception {
+        var closed = new AtomicBoolean();
+        var input = new ByteArrayInputStream(new byte[DDRemoteDamStreamProtocol.MAX_CHUNK_BYTES + 1]) {
+            @Override
+            public void close() {
+                closed.set(true);
+            }
+        };
+        var id = endpoint.publish(input);
+        endpoint.receive(new Control(Command.PULL, id));
+        Assertions.assertEquals(id, chunks.take().streamId());
+        Assertions.assertEquals(new Control(Command.ABORT, id), controls.poll(2, TimeUnit.SECONDS));
+        Assertions.assertTrue(closed.get());
+
+        var next = endpoint.publish(InputStream.nullInputStream());
+        endpoint.receive(new Control(Command.PULL, next));
+        Assertions.assertEquals(new Control(Command.END, next), controls.take());
+    }
+
+    @Test
+    @Timeout(3)
+    void resumesBeforeThePullTimeoutAndDeliversTheRemainingBytes() throws Exception {
+        int size = DDRemoteDamStreamProtocol.MAX_CHUNK_BYTES;
+        byte[] data = new byte[size + 1];
+        new Random().nextBytes(data);
+        var id = endpoint.publish(new ByteArrayInputStream(data));
+        var pull = new Control(Command.PULL, id);
+        long pauseMillis = 300;
+
+        endpoint.receive(pull);
+        Assertions.assertEquals(new Chunk(id, ByteBuffer.wrap(data, 0, size)), chunks.take());
+        Assertions.assertNull(controls.poll(pauseMillis, TimeUnit.MILLISECONDS));
+
+        endpoint.receive(pull);
+        Assertions.assertEquals(new Chunk(id, ByteBuffer.wrap(data, size, 1)), chunks.take());
+        Assertions.assertNull(controls.poll(pauseMillis, TimeUnit.MILLISECONDS));
+
+        endpoint.receive(pull);
+        Assertions.assertEquals(new Control(Command.END, id), controls.take());
+    }
+
     @Test
     @Timeout(20)
     void transfersAStreamAskingForChunksAhead() throws Exception {
