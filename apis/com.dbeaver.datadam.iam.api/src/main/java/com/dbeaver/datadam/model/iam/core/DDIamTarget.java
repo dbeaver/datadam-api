@@ -18,5 +18,7 @@ package com.dbeaver.datadam.model.iam.core;
 
 import org.jkiss.code.NotNull;
 
-public record DDIamTarget(@NotNull String action, @NotNull DDIamLocator locator) {
+import java.io.Serializable;
+
+public record DDIamTarget(@NotNull String action, @NotNull DDIamLocator locator) implements Serializable {
 }

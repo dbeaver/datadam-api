@@ -20,10 +20,11 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 import org.jkiss.utils.CommonUtils;
 
+import java.io.Serializable;
 import java.util.List;
 import java.util.function.Predicate;
 
-public record DDIamLocator(@NotNull String path) {
+public record DDIamLocator(@NotNull String path) implements Serializable {
     @NotNull
     public static DDIamLocator root(@NotNull String type, @NotNull String id) {
         return new DDIamLocator(encode(type) + "/" + encode(id));
