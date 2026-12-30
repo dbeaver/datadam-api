@@ -48,7 +48,9 @@ class DDMcpDatabaseAuthenticationContractTest {
         Assertions.assertFalse(auth.toString().contains(state));
         Assertions.assertEquals(auth, gson.fromJson(gson.toJson(auth), DDMcpDatabaseAuthentication.Authentication.class));
         for (var unsafe : List.of(url.replace("https:", "http:"), url + "&state=second", url + "&client%5Fsecret=test",
-            url + "&code_verifier=test", url.replace("S256", "plain"), url.replace(provider, "other.example.org"))) {
+            url + "&code_verifier=test", url.replace("S256", "plain"), url.replace(provider, "other.example.org"),
+            url.replace("response_type=code", "response_type=token"), url.replace("a".repeat(43), "a".repeat(42)),
+            url.replace("&state=" + state, ""), url.replace("&redirect_uri=https%3A%2F%2Faccount.example.org", ""))) {
             Assertions.assertThrows(IllegalArgumentException.class,
                 () -> DDMcpDatabaseAuthentication.Authentication.redirect(provider, unsafe));
         }

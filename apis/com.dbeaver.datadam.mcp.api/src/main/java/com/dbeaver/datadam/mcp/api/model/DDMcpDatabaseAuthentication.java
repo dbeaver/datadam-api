@@ -309,14 +309,17 @@ public final class DDMcpDatabaseAuthentication {
                     || uri.getRawUserInfo() != null || uri.getRawFragment() != null || uri.getRawQuery() == null) {
                     return false;
                 }
-                var query = parameters(uri);
-                return "code".equals(query.get("response_type")) && "S256".equals(query.get("code_challenge_method"))
-                    && query.getOrDefault("code_challenge", "").matches("[A-Za-z0-9_-]{43}")
-                    && !query.containsKey("client_secret") && !query.containsKey("code_verifier")
-                    && query.containsKey("state") && query.containsKey("redirect_uri");
+                return validAuthorizationParameters(parameters(uri));
             } catch (IllegalArgumentException ignored) {
                 return false;
             }
+        }
+
+        private static boolean validAuthorizationParameters(@NotNull Map<String, String> query) {
+            return "code".equals(query.get("response_type")) && "S256".equals(query.get("code_challenge_method"))
+                && query.getOrDefault("code_challenge", "").matches("[A-Za-z0-9_-]{43}")
+                && !query.containsKey("client_secret") && !query.containsKey("code_verifier")
+                && query.containsKey("state") && query.containsKey("redirect_uri");
         }
 
         @NotNull
