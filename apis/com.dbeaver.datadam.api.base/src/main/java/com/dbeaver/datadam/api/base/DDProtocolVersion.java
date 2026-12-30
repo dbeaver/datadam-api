@@ -25,6 +25,7 @@ import java.math.BigInteger;
 public final class DDProtocolVersion {
     /** First release with explicit protocol versioning. */
     public static final String BASELINE = "26.3.1";
+    public static final String VERSION_26_3_2 = "26.3.2";
     public static final String HTTP_HEADER = "X-DBeaver-Protocol-Version";
 
     private DDProtocolVersion() {
