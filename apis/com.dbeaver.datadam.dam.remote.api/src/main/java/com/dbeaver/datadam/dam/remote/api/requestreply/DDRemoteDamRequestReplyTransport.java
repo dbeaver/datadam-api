@@ -31,10 +31,14 @@ import com.dbeaver.messaging.requestreply.MessagingSubscription;
 import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -129,7 +133,7 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
                 opened.state(channel.getStatus());
                 opened.requireReady();
                 opened.add(channel.observeState(opened::state));
-                opened.add(channel.subscribeDirect((session, message) -> opened.receive(session, message, null, sender)));
+                opened.add(channel.subscribeReplies(topic, (session, message) -> opened.receive(session, message, null, sender)));
             }
             opened.add(subscriber.subscribe(topic, opened.requestListener()));
             if (channel != null) {
@@ -353,6 +357,81 @@ public final class DDRemoteDamRequestReplyTransport implements MessagingRequestR
             throw new IllegalArgumentException("Invalid request/reply UUID");
         }
         return id;
+    }
+
+    public static final class V1 {
+        private static final String FIELD_REPLY_TO = "replyTo";
+        private final UUID replyTo = UUID.randomUUID();
+
+        @NotNull
+        public static String replyPrefix(@NotNull String topic) {
+            try {
+                byte[] digest = MessageDigest.getInstance("SHA-256").digest(topic.getBytes(StandardCharsets.UTF_8));
+                return "datadam.reply.v1." + HexFormat.of().formatHex(digest) + ".";
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        @NotNull
+        public DDRemoteDamMessage request(@NotNull DDRemoteDamMessage message) {
+            if (!MESSAGE_TYPE.equals(message.type())) {
+                return message;
+            }
+            if (!isRequest(message)) {
+                throw new IllegalArgumentException("Expected a V1 request");
+            }
+            return address(message, Objects.requireNonNull(message.topic()), replyTo);
+        }
+
+        @Nullable
+        public Incoming receive(@NotNull DDRemoteDamMessage message) {
+            String topic = message.topic();
+            if (topic == null) {
+                return null;
+            }
+            if (!MESSAGE_TYPE.equals(message.type())) {
+                return new Incoming(message, null, null);
+            }
+            UUID address;
+            try {
+                address = uuid(message.payload(), FIELD_REPLY_TO);
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+            var payload = new LinkedHashMap<>(message.payload());
+            payload.remove(FIELD_REPLY_TO);
+            if (MessagingRequestReplyMessage.Type.REQUEST.name().equals(payload.get(FIELD_TYPE))) {
+                var request = new DDRemoteDamMessage(topic, MESSAGE_TYPE, payload);
+                return isRequest(request) ? new Incoming(request, address, null) : null;
+            }
+            if (!replyTo.equals(address) || !topic.endsWith("." + replyTo)) {
+                return null;
+            }
+            var reply = new DDRemoteDamMessage(null, MESSAGE_TYPE, payload);
+            String prefix = topic.substring(0, topic.length() - replyTo.toString().length());
+            return decode(reply) == null ? null : new Incoming(reply, null, prefix);
+        }
+
+        @NotNull
+        private static DDRemoteDamMessage address(@NotNull DDRemoteDamMessage message, @NotNull String topic, @NotNull UUID address) {
+            var payload = new LinkedHashMap<>(message.payload());
+            payload.put(FIELD_REPLY_TO, address.toString());
+            return new DDRemoteDamMessage(topic, MESSAGE_TYPE, payload);
+        }
+
+        public record Incoming(@NotNull DDRemoteDamMessage message, @Nullable UUID replyTo, @Nullable String replyPrefix) {
+            @NotNull
+            public DDRemoteDamMessage reply(@NotNull DDRemoteDamMessage response) {
+                if (replyTo == null) {
+                    return response;
+                }
+                if (!matchesReply(message, response)) {
+                    throw new IllegalArgumentException("Remote Dam reply does not match the V1 request");
+                }
+                return address(response, V1.replyPrefix(Objects.requireNonNull(message.topic())) + replyTo, replyTo);
+            }
+        }
     }
 
     private final class Registration implements MessagingSubscription {

@@ -282,6 +282,18 @@ public final class DDRemoteDamProtocol {
     public static DDRemoteDamHandshakeResponse decodeHandshakeResponse(@NotNull String message) {
         JsonObject payload = readControlPayload(message, TYPE_HANDSHAKE_RESPONSE);
         requireWireVersion(payload);
+        return readHandshakeResponse(payload);
+    }
+
+    @NotNull
+    public static NegotiatedReady negotiateReady(@NotNull String message) {
+        var payload = readControlPayload(message, TYPE_HANDSHAKE_RESPONSE);
+        var version = selectWireVersion(payload);
+        return new NegotiatedReady(version, readHandshakeResponse(payload));
+    }
+
+    @NotNull
+    private static DDRemoteDamHandshakeResponse readHandshakeResponse(@NotNull JsonObject payload) {
         DDRemoteDamSettings settings = DDRemoteDamSettings.EMPTY;
         if (payload.has("settings")) {
             JsonElement value = payload.get("settings");
@@ -405,6 +417,9 @@ public final class DDRemoteDamProtocol {
     }
 
     public record NegotiatedRegistration(@NotNull WireVersion version, @NotNull DDRemoteDamRegistrationRequest request) {
+    }
+
+    public record NegotiatedReady(@NotNull WireVersion version, @NotNull DDRemoteDamHandshakeResponse response) {
     }
 
     private record RegistrationFrame(@NotNull String type, @NotNull JsonObject payload) {
