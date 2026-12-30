@@ -35,6 +35,32 @@ class DDMcpDatabaseAuthenticationContractTest {
     private final GsonBuilder gsonBuilder = new GsonBuilder().serializeNulls();
 
     @Test
+    void redirectRequiresPkceAndDoesNotAcceptFormFieldsOrSecrets() {
+        var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
+        String provider = "login.example.org";
+        String state = UUID.randomUUID().toString();
+        String url = "https://" + provider + "/authorize?response_type=code&code_challenge_method=S256"
+            + "&code_challenge=" + "a".repeat(43) + "&redirect_uri=https%3A%2F%2Faccount.example.org&state=" + state;
+        var auth = DDMcpDatabaseAuthentication.Authentication.redirect(provider, url);
+        Assertions.assertFalse(auth.accepts(Map.of()));
+        Assertions.assertTrue(auth.matchesRedirect(state, "https://account.example.org"));
+        Assertions.assertFalse(auth.matchesRedirect(state, "https://other.example.org"));
+        Assertions.assertFalse(auth.toString().contains(state));
+        Assertions.assertEquals(auth, gson.fromJson(gson.toJson(auth), DDMcpDatabaseAuthentication.Authentication.class));
+        for (var unsafe : List.of(url.replace("https:", "http:"), url + "&state=second", url + "&client%5Fsecret=test",
+            url + "&code_verifier=test", url.replace("S256", "plain"), url.replace(provider, "other.example.org"),
+            url.replace("response_type=code", "response_type=token"), url.replace("a".repeat(43), "a".repeat(42)),
+            url.replace("&state=" + state, ""), url.replace("&redirect_uri=https%3A%2F%2Faccount.example.org", ""))) {
+            Assertions.assertThrows(IllegalArgumentException.class,
+                () -> DDMcpDatabaseAuthentication.Authentication.redirect(provider, unsafe));
+        }
+        var complete = new Request(null, "query", UUID.randomUUID(), Map.of("state", state, "code", "test-code"),
+            DDMcpDatabaseAuthentication.Operation.COMPLETE_OAUTH);
+        Assertions.assertEquals(complete, gson.fromJson(gson.toJson(complete), Request.class));
+        Assertions.assertFalse(complete.toString().contains("test-code"));
+    }
+
+    @Test
     void keepsCredentialWireNamesAndRedactsThePassword() {
         var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
         var id = UUID.randomUUID();
@@ -61,6 +87,86 @@ class DDMcpDatabaseAuthenticationContractTest {
         wire.addProperty("operation", "DESCRIBE");
         Assertions.assertThrows(IllegalArgumentException.class, () -> gson.fromJson(wire, Request.class));
         Assertions.assertThrows(IllegalArgumentException.class, () -> Request.submit("query", id, "native", Map.of()));
+    }
+
+    @Test
+    void propertyFormsValidateTheExactSetOfFieldsWithoutPublishingSecrets() {
+        var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.UPPER_CAMEL_CASE).create();
+        var fields = List.of(
+            new DDMcpDatabaseAuthentication.Field("identity", DDMcpDatabaseAuthentication.FieldType.TEXT, true, null, "Identity", null),
+            new DDMcpDatabaseAuthentication.Field("secret", DDMcpDatabaseAuthentication.FieldType.PASSWORD, true, null, "Secret", null),
+            new DDMcpDatabaseAuthentication.Field(
+                "region", DDMcpDatabaseAuthentication.FieldType.SELECT, true, null, "Region", List.of("East", "West")),
+            new DDMcpDatabaseAuthentication.Field("flag", DDMcpDatabaseAuthentication.FieldType.BOOLEAN, true, "true", "Flag", null)
+        );
+        var form = new DDMcpDatabaseAuthentication.Authentication(
+            "properties:example", DDMcpDatabaseAuthentication.Interaction.FORM, fields);
+        var values = Map.of("identity", "app", "secret", "fixture-secret", "flag", "false", "region", "West");
+        var request = Request.submit("query", UUID.randomUUID(), form.modelId(), values);
+        Assertions.assertEquals(request, gson.fromJson(gson.toJson(request), Request.class));
+        Assertions.assertEquals(form, gson.fromJson(gson.toJson(form), form.getClass()));
+        Assertions.assertFalse(request.toString().contains("fixture-secret"));
+        Assertions.assertTrue(form.accepts(values));
+        for (String key : values.keySet()) {
+            var invalid = new java.util.HashMap<>(values);
+            invalid.remove(key);
+            Assertions.assertFalse(form.accepts(invalid));
+            invalid.put("extra", "x");
+            Assertions.assertFalse(form.accepts(invalid));
+            invalid.remove("extra");
+            invalid.put(key, "");
+            Assertions.assertFalse(form.accepts(invalid));
+        }
+        Assertions.assertFalse(fields.get(2).accepts("other"));
+        Assertions.assertFalse(fields.get(3).accepts("1"));
+        var changed = new java.util.HashMap<>(values);
+        changed.put("authType", "interactive");
+        Assertions.assertFalse(form.accepts(changed));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> new DDMcpDatabaseAuthentication.Authentication(
+            form.modelId(), form.type(), List.of(fields.get(1), fields.get(1))));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> Request.submit("query", UUID.randomUUID(),
+            form.modelId(), Map.of("secret", "x".repeat(8193))));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> Request.submit("query", UUID.randomUUID(),
+            "properties:native", values));
+    }
+
+    @Test
+    void handlesEmptyInputAccordingToFieldType() {
+        var text = new DDMcpDatabaseAuthentication.Field("name", DDMcpDatabaseAuthentication.FieldType.TEXT, false, null);
+        var choice = new DDMcpDatabaseAuthentication.Field(
+            "mode", DDMcpDatabaseAuthentication.FieldType.SELECT, false, null, "Mode", List.of("Full"));
+        var password = new DDMcpDatabaseAuthentication.Field("secret", DDMcpDatabaseAuthentication.FieldType.PASSWORD, true, null);
+        var flag = new DDMcpDatabaseAuthentication.Field("flag", DDMcpDatabaseAuthentication.FieldType.BOOLEAN, false, null);
+
+        Assertions.assertTrue(text.accepts(""));
+        Assertions.assertFalse(text.accepts("\n"));
+        Assertions.assertTrue(choice.accepts(""));
+        Assertions.assertFalse(choice.accepts(" "));
+        Assertions.assertFalse(password.accepts(""));
+        Assertions.assertTrue(password.accepts(" "));
+        Assertions.assertFalse(flag.accepts(""));
+    }
+
+    @Test
+    void formAndRequestUseTheSamePasswordLimits() {
+        var nativeForm = DDMcpDatabaseAuthentication.Authentication.nativeForm(null, true);
+        var propertyForm = new DDMcpDatabaseAuthentication.Authentication(
+            "properties:example", DDMcpDatabaseAuthentication.Interaction.FORM,
+            List.of(new DDMcpDatabaseAuthentication.Field(
+                "userPassword", DDMcpDatabaseAuthentication.FieldType.PASSWORD, true, null, "Password", null))
+        );
+        var id = UUID.randomUUID();
+        var atLimit = Map.of("userName", "user", "userPassword", "x".repeat(4096));
+        var tooLong = Map.of("userName", "user", "userPassword", "x".repeat(4097));
+        Assertions.assertTrue(nativeForm.accepts(atLimit));
+        Assertions.assertDoesNotThrow(() -> Request.submit("query", id, nativeForm.modelId(), atLimit));
+        Assertions.assertFalse(nativeForm.accepts(tooLong));
+        Assertions.assertThrows(IllegalArgumentException.class, () -> Request.submit("query", id, nativeForm.modelId(), tooLong));
+
+        var token = Map.of("userPassword", "x".repeat(8192));
+        Assertions.assertTrue(propertyForm.accepts(token));
+        Assertions.assertDoesNotThrow(() -> Request.submit("query", id, propertyForm.modelId(), token));
+        Assertions.assertFalse(propertyForm.accepts(Map.of("userPassword", "x".repeat(8193))));
     }
 
     @Test
