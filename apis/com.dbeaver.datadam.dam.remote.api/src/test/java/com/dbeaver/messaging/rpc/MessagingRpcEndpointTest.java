@@ -109,6 +109,75 @@ public class MessagingRpcEndpointTest extends MessagingRpcTestSupport {
     }
 
     @Test
+    void releasesEncodedArgumentsOnceTheCallHasFailed() throws Exception {
+        var clientTransport = new MemoryTransport();
+        var serverTransport = new MemoryTransport();
+        var clientCodec = new TestCodec();
+        connect(clientTransport, serverTransport);
+        try (var client = MessagingRpcEndpoint.open(clientTransport, OPTIONS);
+             var server = MessagingRpcEndpoint.open(serverTransport, OPTIONS);
+             var service = server.register("echo", EchoService.class, value -> {
+                 throw new IllegalStateException("failed");
+             }, new TestCodec())) {
+            remoteFailure(MessagingRpcMessage.Error.HANDLER_FAILED,
+                () -> client.proxy("echo", EchoService.class, clientCodec).echo("value"));
+        }
+        assertEquals(List.of("value"), clientCodec.released);
+    }
+
+    @Test
+    void releasesOnlyUndeliveredReplies() throws Exception {
+        var transport = new MemoryTransport();
+        var codec = new TestCodec();
+        codec.encoder = (value, type) -> "encoded:" + value;
+        var failed = new CompletableFuture<Void>();
+        try (var server = MessagingRpcEndpoint.open(transport, OPTIONS);
+             var service = server.register("echo", EchoService.class, value -> value, codec)) {
+            var listener = transport.listeners.keySet().iterator().next();
+            listener.onRequest(echoRequest("failed"), message -> failed);
+            listener.onRequest(echoRequest("accepted"), message -> CompletableFuture.completedFuture(null));
+            assertTrue(codec.released.isEmpty());
+
+            failed.completeExceptionally(new IllegalStateException("No longer awaiting a reply"));
+            listener.onRequest(echoRequest("rejected"), message -> {
+                throw new IllegalStateException("Send rejected");
+            });
+        }
+        assertEquals(List.of("encoded:failed", "encoded:rejected"), codec.released);
+    }
+
+    @Test
+    void releasesRepliesWhenDisconnectOrClosePreventsSending() throws Exception {
+        var transport = new MemoryTransport();
+        var codec = new TestCodec();
+        try (var server = MessagingRpcEndpoint.open(transport, OPTIONS);
+             var service = server.register("echo", EchoService.class, value -> value, codec)) {
+            codec.encoder = (value, type) -> {
+                if ("disconnect".equals(value)) {
+                    transport.disconnect();
+                } else {
+                    server.close();
+                }
+                return value;
+            };
+            for (String value : List.of("disconnect", "close")) {
+                result(async(() -> {
+                    transport.deliver("echo", echoRequest(value));
+                    return null;
+                }));
+            }
+        }
+        assertTrue(transport.sent.isEmpty());
+        assertEquals(List.of("disconnect", "close"), codec.released);
+    }
+
+    @NotNull
+    private static MessagingRequestReplyMessage<MessagingRpcMessage<Object>> echoRequest(@NotNull String value) {
+        return MessagingRequestReplyMessage.request(UUID.randomUUID(),
+            MessagingRpcMessage.request("echo(java.lang.String)", List.of(value)));
+    }
+
+    @Test
     void passesDeclaredParameterizedTypesAndNullValuesThroughEveryCodecBoundary() throws Exception {
         var clientTransport = new MemoryTransport();
         var serverTransport = new MemoryTransport();
@@ -650,13 +719,19 @@ public class MessagingRpcEndpointTest extends MessagingRpcTestSupport {
                 for (Throwable error : List.of(expected, new CompletionException(new ExecutionException(expected)))) {
                     transport.sender = request -> CompletableFuture.failedFuture(error);
 
-                    assertSame(expected, failure(mapping.getValue(), () -> proxy.echo("asynchronous failure")).getCause());
+                    var actual = assertInstanceOf(MessagingRequestReplyException.class,
+                        failure(mapping.getValue(), () -> proxy.echo("asynchronous failure")).getCause());
+                    assertSame(expected, actual.getCause());
+                    assertEquals(transport.next().requestId(), actual.requestId());
                 }
                 transport.sender = request -> {
                     throw new CompletionException(expected);
                 };
-                assertSame(expected, failure(mapping.getValue(), () -> proxy.echo("synchronous failure")).getCause());
-                assertEquals(3, transport.sent.size());
+                var actual = assertInstanceOf(MessagingRequestReplyException.class,
+                    failure(mapping.getValue(), () -> proxy.echo("synchronous failure")).getCause());
+                assertSame(expected, actual.getCause());
+                assertEquals(transport.next().requestId(), actual.requestId());
+                assertTrue(transport.sent.isEmpty());
             }
         }
     }
@@ -868,7 +943,6 @@ public class MessagingRpcEndpointTest extends MessagingRpcTestSupport {
             @NotNull
             @Override
             public MessagingSubscription subscribe(
-                @NotNull UUID endpointId,
                 @NotNull Listener<MessagingRpcMessage<Object>> listener
             ) throws MessagingRequestReplyException {
                 throw expected;
