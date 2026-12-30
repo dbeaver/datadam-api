@@ -42,6 +42,11 @@ public interface DDRemoteDamChannel extends AutoCloseable {
         throw new UnsupportedOperationException("Direct messages are not supported by this channel");
     }
 
+    @NotNull
+    default DDRemoteDamSubscription subscribeReplies(@NotNull String requestTopic, @NotNull DDRemoteDamMessageListener listener) {
+        return subscribeDirect(listener);
+    }
+
     @Override
     void close();
 }
