@@ -20,5 +20,11 @@ import org.jkiss.code.NotNull;
 
 import java.util.List;
 
-public record DDMcpListDatasourcesResult(@NotNull List<DDMcpDatasource> datasources) {
+public record DDMcpListDatasourcesResult(
+    @NotNull List<DDMcpDatasource> datasources,
+    int lockedProjects
+) {
+    public DDMcpListDatasourcesResult(@NotNull List<DDMcpDatasource> datasources) {
+        this(datasources, 0);
+    }
 }

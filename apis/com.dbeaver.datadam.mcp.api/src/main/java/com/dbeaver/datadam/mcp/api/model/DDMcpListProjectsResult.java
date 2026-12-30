@@ -20,5 +20,11 @@ import org.jkiss.code.NotNull;
 
 import java.util.List;
 
-public record DDMcpListProjectsResult(@NotNull List<DDMcpProject> projects) {
+public record DDMcpListProjectsResult(
+    @NotNull List<DDMcpProject> projects,
+    int lockedProjects
+) {
+    public DDMcpListProjectsResult(@NotNull List<DDMcpProject> projects) {
+        this(projects, 0);
+    }
 }
