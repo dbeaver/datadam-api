@@ -267,6 +267,22 @@ class DDRemoteDamProtocolTest {
     }
 
     @Test
+    void negotiatesReadyWithoutTreatingInvalidVersionsAsLegacy() {
+        var ready = new DDRemoteDamHandshakeResponse("session", DDRemoteDamSettings.EMPTY, true, ACCOUNT_ID);
+        String frame = DDRemoteDamProtocol.encodeHandshakeResponse(ready);
+        assertEquals(new DDRemoteDamProtocol.NegotiatedReady(DDRemoteDamProtocol.WireVersion.V2, ready),
+            DDRemoteDamProtocol.negotiateReady(frame));
+        for (String version : new String[] {null, "1"}) {
+            assertEquals(new DDRemoteDamProtocol.NegotiatedReady(DDRemoteDamProtocol.WireVersion.V1, ready),
+                DDRemoteDamProtocol.negotiateReady(withWireVersion(frame, version)));
+        }
+        for (String version : List.of("null", "0", "3", "\"1\"", "\"2\"", "1.0", "2.0", "4294967298")) {
+            assertThrows(DDRemoteDamProtocol.VersionMismatchException.class,
+                () -> DDRemoteDamProtocol.negotiateReady(withWireVersion(frame, version)));
+        }
+    }
+
+    @Test
     void v1ReadyOmitsTheWireVersionButKeepsTheOtherFields() {
         var ready = new DDRemoteDamHandshakeResponse("session", DDRemoteDamSettings.EMPTY, true, ACCOUNT_ID);
         var expected = JsonParser.parseString(withWireVersion(DDRemoteDamProtocol.encodeHandshakeResponse(ready), null));
