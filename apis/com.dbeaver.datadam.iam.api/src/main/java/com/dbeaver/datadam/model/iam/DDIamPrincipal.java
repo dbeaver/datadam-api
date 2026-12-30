@@ -18,5 +18,7 @@ package com.dbeaver.datadam.model.iam;
 
 import org.jkiss.code.NotNull;
 
-public record DDIamPrincipal<ID>(@NotNull ID id) {
+public interface DDIamPrincipal<ID> {
+    @NotNull
+    ID principalId();
 }
