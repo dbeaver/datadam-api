@@ -71,6 +71,18 @@ public final class DDIamEvaluator implements DDIamEvaluation {
 
     @Override
     @NotNull
+    public Set<DDIamTarget> allowedTargets() {
+        var allowed = new HashSet<DDIamTarget>();
+        for (int i = 0; i < targets.length; i++) {
+            if (effects[i] == Effect.ALLOW) {
+                allowed.add(targets[i]);
+            }
+        }
+        return Collections.unmodifiableSet(allowed);
+    }
+
+    @Override
+    @NotNull
     public Set<DDIamLocator> allowedLocators(@NotNull String action) {
         var locators = new HashSet<DDIamLocator>();
         for (int i = 0; i < targets.length; i++) {

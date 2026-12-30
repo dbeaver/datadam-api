@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 class DDIamEvaluatorTest {
     @Test
@@ -74,6 +75,22 @@ class DDIamEvaluatorTest {
     }
 
     @Test
+    void keepsOnlyExactRequestedPairsFromPrecomputedDecisions() {
+        var library = DDIamLocator.root("library", "1");
+        var document = library.child("document", "42");
+        var readLibrary = new DDIamTarget("read", library);
+        var readDocument = new DDIamTarget("read", document);
+        var editDocument = new DDIamTarget("edit", document);
+        var result = DDIamEvaluator.fromAllowedTargets(
+            List.of(readLibrary, readDocument, editDocument, readLibrary),
+            Set.of(readLibrary, editDocument, new DDIamTarget("edit", library))
+        );
+
+        Assertions.assertThat(result.allowedTargets()).containsExactlyInAnyOrder(readLibrary, editDocument);
+        Assertions.assertThatThrownBy(() -> result.allowedTargets().clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
     void readsOncePerBatchAndKeepsResultsIndependent() throws DBException {
         String principalId = "editor:alice";
         var publicDoc = new DDIamTarget("read", new DDIamLocator("library/1:public"));
@@ -91,6 +108,7 @@ class DDIamEvaluatorTest {
 
         var first = engine.evaluate(principalId, targets);
         Assertions.assertThat(first.hasAccessToAll()).isFalse();
+        Assertions.assertThat(first.allowedTargets()).containsExactly(publicDoc);
         Assertions.assertThat(first.allowedActions()).containsExactly("read");
         Assertions.assertThatThrownBy(() -> first.allowedLocators("read").clear()).isInstanceOf(UnsupportedOperationException.class);
         Assertions.assertThat(engine.evaluate(principalId, List.of()).hasAccessToAll()).isFalse();

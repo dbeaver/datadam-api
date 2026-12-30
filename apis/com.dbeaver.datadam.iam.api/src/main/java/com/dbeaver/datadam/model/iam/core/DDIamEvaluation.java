@@ -24,6 +24,9 @@ public interface DDIamEvaluation {
     boolean hasAccessToAll();
 
     @NotNull
+    Set<DDIamTarget> allowedTargets();
+
+    @NotNull
     Set<DDIamLocator> allowedLocators(@NotNull String action);
 
     @NotNull
