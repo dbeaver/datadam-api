@@ -24,4 +24,19 @@ import org.jkiss.code.Nullable;
 public interface MessagingRequestHandler<P> {
     @Nullable
     P handle(@NotNull P request) throws Exception;
+
+    /** Produces a reply that owns its resources until the transport accepts it. */
+    @FunctionalInterface
+    interface Managed<P> {
+        @NotNull
+        Reply<P> handle(@NotNull P request) throws Exception;
+    }
+
+    record Reply<P>(@Nullable P payload, @Nullable Runnable onDiscard) {
+        public void discard() {
+            if (onDiscard != null) {
+                onDiscard.run();
+            }
+        }
+    }
 }

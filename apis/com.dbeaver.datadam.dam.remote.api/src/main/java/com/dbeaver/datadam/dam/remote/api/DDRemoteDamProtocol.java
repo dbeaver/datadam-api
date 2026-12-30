@@ -31,6 +31,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
 import com.google.gson.ToNumberPolicy;
 import com.google.gson.reflect.TypeToken;
 import org.jkiss.code.NotNull;
@@ -38,25 +39,31 @@ import org.jkiss.code.Nullable;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 public final class DDRemoteDamProtocol {
     private static final Gson GSON = new GsonBuilder().serializeNulls().setObjectToNumberStrategy(ToNumberPolicy.BIG_DECIMAL).create();
     private static final TypeToken<Map<String, Object>> PAYLOAD_TYPE = new TypeToken<>() { };
     public static final String WEBSOCKET_PATH = "/ws";
+    public static final int WIRE_VERSION = 2;
     public static final String TYPE_HANDSHAKE_REQUEST = "hello";
     public static final String TYPE_HANDSHAKE_RESPONSE = "ready";
     public static final String TYPE_AUTHENTICATION_REQUEST = "authenticate";
     private static final String TYPE_RECONNECT_REQUEST = "resume";
+    public static final int PROTOCOL_ERROR = 1002;
     public static final int REGISTRATION_LIMIT_EXCEEDED = 4409;
     public static final int RESUME_REJECTED = 4410;
     public static final int RESUME_EXPIRED = 4411;
     public static final int DAM_REGISTRATION_REJECTED = 4412;
     public static final int PROTOCOL_VERSION_UNSUPPORTED = 4413;
+    private static final Set<String> CONTROL_TYPES = Set.of(
+        TYPE_HANDSHAKE_REQUEST, TYPE_HANDSHAKE_RESPONSE, TYPE_AUTHENTICATION_REQUEST, TYPE_RECONNECT_REQUEST);
 
     private static final String FIELD_TOPIC = "topic";
     private static final String FIELD_TYPE = "type";
     private static final String FIELD_PAYLOAD = "payload";
+    private static final String FIELD_WIRE_VERSION = "wireVersion";
     private static final String FIELD_APP_DEPLOYMENT_ID = "appDeploymentId";
     private static final String FIELD_APP_INSTANCE_ID = "appInstanceId";
     private static final String FIELD_WORKSPACE_ID = "workspaceId";
@@ -75,7 +82,11 @@ public final class DDRemoteDamProtocol {
     @NotNull
     public static String encode(@NotNull DDRemoteDamMessage message) {
         JsonObject envelope = envelope(message.type(), GSON.toJsonTree(message.payload()).getAsJsonObject());
-        envelope.addProperty(FIELD_TOPIC, message.topic());
+        if (message.topic() != null) {
+            envelope.addProperty(FIELD_TOPIC, message.topic());
+        } else {
+            requireDirectMessageType(message.type());
+        }
         return envelope.toString();
     }
 
@@ -101,11 +112,22 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     private static DDRemoteDamMessage decodeMessage(@NotNull JsonObject envelope) {
+        String type = readString(envelope, FIELD_TYPE);
+        String topic = envelope.has(FIELD_TOPIC) ? readString(envelope, FIELD_TOPIC) : null;
+        if (topic == null) {
+            requireDirectMessageType(type);
+        }
         return new DDRemoteDamMessage(
-            readString(envelope, FIELD_TOPIC),
-            readString(envelope, FIELD_TYPE),
+            topic,
+            type,
             GSON.fromJson(readPayload(envelope), PAYLOAD_TYPE)
         );
+    }
+
+    private static void requireDirectMessageType(@NotNull String type) {
+        if (CONTROL_TYPES.contains(type)) {
+            throw new IllegalArgumentException("Expected an application message");
+        }
     }
 
     /** Renews the authenticated identity without replacing the desktop connection. */
@@ -143,7 +165,7 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     private static JsonObject writeHandshakePayload(@NotNull DDRemoteDamHandshakeRequest hello) {
-        JsonObject payload = new JsonObject();
+        JsonObject payload = wireVersionedPayload();
         payload.addProperty(FIELD_APP_DEPLOYMENT_ID, hello.appDeploymentId());
         payload.addProperty(FIELD_APP_INSTANCE_ID, hello.appInstanceId());
         payload.addProperty(FIELD_WORKSPACE_ID, hello.workspaceId());
@@ -161,7 +183,7 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     public static String encodeReconnectRequest(@NotNull DDRemoteDamRegistrationRequest.Resume request) {
-        JsonObject payload = new JsonObject();
+        JsonObject payload = wireVersionedPayload();
         payload.addProperty(FIELD_DAM_SESSION_ID, request.damSessionId());
         payload.addProperty(FIELD_DAM_SECRET, request.damSecret().value());
         return envelope(TYPE_RECONNECT_REQUEST, payload).toString();
@@ -169,29 +191,46 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     public static DDRemoteDamHandshakeRequest decodeHandshakeRequest(@NotNull String message) {
-        return readHandshakeRequest(readControlPayload(message, TYPE_HANDSHAKE_REQUEST));
+        var payload = readControlPayload(message, TYPE_HANDSHAKE_REQUEST);
+        requireWireVersion(payload);
+        return readHandshakeRequest(payload);
     }
 
     @NotNull
     public static DDRemoteDamRegistrationRequest decodeRegistrationRequest(@NotNull String message) {
+        var frame = readRegistrationFrame(message);
+        requireWireVersion(frame.payload());
+        return readRegistrationRequest(frame);
+    }
+
+    @NotNull
+    public static NegotiatedRegistration negotiateRegistration(@NotNull String message) {
+        var frame = readRegistrationFrame(message);
+        var version = selectWireVersion(frame.payload());
+        return new NegotiatedRegistration(version, readRegistrationRequest(frame));
+    }
+
+    @NotNull
+    private static RegistrationFrame readRegistrationFrame(@NotNull String message) {
         JsonObject envelope = parseEnvelope(message);
         if (envelope.has(FIELD_TOPIC)) {
             throw new IllegalArgumentException("Expected a registration request");
         }
-        JsonObject payload = readPayload(envelope);
-        return switch (readString(envelope, FIELD_TYPE)) {
-            case TYPE_HANDSHAKE_REQUEST -> {
-                DDRemoteDamHandshakeRequest hello = readHandshakeRequest(payload);
-                yield payload.has(FIELD_DAM_SECRET)
-                    ? new DDRemoteDamRegistrationRequest.Hello(hello, readDamSecret(payload))
-                    : hello;
-            }
-            case TYPE_RECONNECT_REQUEST -> new DDRemoteDamRegistrationRequest.Resume(
-                readString(payload, FIELD_DAM_SESSION_ID),
-                readDamSecret(payload)
-            );
-            default -> throw new IllegalArgumentException("Expected a registration request");
-        };
+        String type = readString(envelope, FIELD_TYPE);
+        if (!TYPE_HANDSHAKE_REQUEST.equals(type) && !TYPE_RECONNECT_REQUEST.equals(type)) {
+            throw new IllegalArgumentException("Expected a registration request");
+        }
+        return new RegistrationFrame(type, readPayload(envelope));
+    }
+
+    @NotNull
+    private static DDRemoteDamRegistrationRequest readRegistrationRequest(@NotNull RegistrationFrame frame) {
+        JsonObject payload = frame.payload();
+        if (TYPE_RECONNECT_REQUEST.equals(frame.type())) {
+            return new DDRemoteDamRegistrationRequest.Resume(readString(payload, FIELD_DAM_SESSION_ID), readDamSecret(payload));
+        }
+        var hello = readHandshakeRequest(payload);
+        return payload.has(FIELD_DAM_SECRET) ? new DDRemoteDamRegistrationRequest.Hello(hello, readDamSecret(payload)) : hello;
     }
 
     @NotNull
@@ -220,7 +259,16 @@ public final class DDRemoteDamProtocol {
 
     @NotNull
     public static String encodeHandshakeResponse(@NotNull DDRemoteDamHandshakeResponse ready) {
-        JsonObject payload = new JsonObject();
+        return writeHandshakeResponse(ready, wireVersionedPayload());
+    }
+
+    @NotNull
+    public static String encodeV1HandshakeResponse(@NotNull DDRemoteDamHandshakeResponse ready) {
+        return writeHandshakeResponse(ready, new JsonObject());
+    }
+
+    @NotNull
+    private static String writeHandshakeResponse(@NotNull DDRemoteDamHandshakeResponse ready, @NotNull JsonObject payload) {
         payload.addProperty(FIELD_DAM_SESSION_ID, ready.damSessionId());
         payload.addProperty(FIELD_ACCOUNT_ID, ready.accountId().toString());
         payload.add("settings", new Gson().toJsonTree(ready.settings()));
@@ -233,6 +281,7 @@ public final class DDRemoteDamProtocol {
     @NotNull
     public static DDRemoteDamHandshakeResponse decodeHandshakeResponse(@NotNull String message) {
         JsonObject payload = readControlPayload(message, TYPE_HANDSHAKE_RESPONSE);
+        requireWireVersion(payload);
         DDRemoteDamSettings settings = DDRemoteDamSettings.EMPTY;
         if (payload.has("settings")) {
             JsonElement value = payload.get("settings");
@@ -250,6 +299,35 @@ public final class DDRemoteDamProtocol {
         UUID accountId = UUID.fromString(readString(payload, FIELD_ACCOUNT_ID));
         return new DDRemoteDamHandshakeResponse(readString(payload, FIELD_DAM_SESSION_ID), settings,
             authenticationRefresh != null && authenticationRefresh.getAsBoolean(), accountId);
+    }
+
+    @NotNull
+    private static JsonObject wireVersionedPayload() {
+        var payload = new JsonObject();
+        payload.addProperty(FIELD_WIRE_VERSION, WIRE_VERSION);
+        return payload;
+    }
+
+    private static void requireWireVersion(@NotNull JsonObject payload) {
+        if (selectWireVersion(payload) != WireVersion.V2) {
+            throw new VersionMismatchException();
+        }
+    }
+
+    @NotNull
+    private static WireVersion selectWireVersion(@NotNull JsonObject payload) {
+        JsonElement offered = payload.get(FIELD_WIRE_VERSION);
+        if (offered == null) {
+            return WireVersion.V1;
+        }
+        if (offered instanceof JsonPrimitive version && version.isNumber()) {
+            for (var candidate : WireVersion.values()) {
+                if (candidate.literal.equals(version.getAsString())) {
+                    return candidate;
+                }
+            }
+        }
+        throw new VersionMismatchException();
     }
 
     @NotNull
@@ -314,5 +392,27 @@ public final class DDRemoteDamProtocol {
             throw new IllegalArgumentException("Expected a non-blank string for " + field);
         }
         return value.getAsString();
+    }
+
+    public enum WireVersion {
+        V1(1), V2(WIRE_VERSION);
+
+        private final String literal;
+
+        WireVersion(int number) {
+            this.literal = Integer.toString(number);
+        }
+    }
+
+    public record NegotiatedRegistration(@NotNull WireVersion version, @NotNull DDRemoteDamRegistrationRequest request) {
+    }
+
+    private record RegistrationFrame(@NotNull String type, @NotNull JsonObject payload) {
+    }
+
+    public static final class VersionMismatchException extends IllegalArgumentException {
+        private VersionMismatchException() {
+            super("Update DBeaver to connect to DataDam");
+        }
     }
 }
