@@ -35,6 +35,30 @@ class DDMcpDatabaseAuthenticationContractTest {
     private final GsonBuilder gsonBuilder = new GsonBuilder().serializeNulls();
 
     @Test
+    void redirectRequiresPkceAndDoesNotAcceptFormFieldsOrSecrets() {
+        var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
+        String provider = "login.example.org";
+        String state = UUID.randomUUID().toString();
+        String url = "https://" + provider + "/authorize?response_type=code&code_challenge_method=S256"
+            + "&code_challenge=" + "a".repeat(43) + "&redirect_uri=https%3A%2F%2Faccount.example.org&state=" + state;
+        var auth = DDMcpDatabaseAuthentication.Authentication.redirect(provider, url);
+        Assertions.assertFalse(auth.accepts(Map.of()));
+        Assertions.assertTrue(auth.matchesRedirect(state, "https://account.example.org"));
+        Assertions.assertFalse(auth.matchesRedirect(state, "https://other.example.org"));
+        Assertions.assertFalse(auth.toString().contains(state));
+        Assertions.assertEquals(auth, gson.fromJson(gson.toJson(auth), DDMcpDatabaseAuthentication.Authentication.class));
+        for (var unsafe : List.of(url.replace("https:", "http:"), url + "&state=second", url + "&client%5Fsecret=test",
+            url + "&code_verifier=test", url.replace("S256", "plain"), url.replace(provider, "other.example.org"))) {
+            Assertions.assertThrows(IllegalArgumentException.class,
+                () -> DDMcpDatabaseAuthentication.Authentication.redirect(provider, unsafe));
+        }
+        var complete = new Request(null, "query", UUID.randomUUID(), Map.of("state", state, "code", "test-code"),
+            DDMcpDatabaseAuthentication.Operation.COMPLETE_OAUTH);
+        Assertions.assertEquals(complete, gson.fromJson(gson.toJson(complete), Request.class));
+        Assertions.assertFalse(complete.toString().contains("test-code"));
+    }
+
+    @Test
     void keepsCredentialWireNamesAndRedactsThePassword() {
         var gson = gsonBuilder.setFieldNamingPolicy(FieldNamingPolicy.LOWER_CASE_WITH_UNDERSCORES).create();
         var id = UUID.randomUUID();

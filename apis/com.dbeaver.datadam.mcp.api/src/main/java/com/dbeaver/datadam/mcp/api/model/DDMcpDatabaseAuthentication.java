@@ -28,6 +28,9 @@ import org.jkiss.code.NotNull;
 import org.jkiss.code.Nullable;
 
 import java.lang.reflect.Type;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,7 +63,7 @@ public final class DDMcpDatabaseAuthentication {
     }
 
     public enum Operation {
-        DESCRIBE, SUBMIT
+        DESCRIBE, SUBMIT, START_OAUTH, COMPLETE_OAUTH, CANCEL_OAUTH
     }
 
     @JsonAdapter(value = RequestReader.class, nullSafe = false)
@@ -91,6 +94,12 @@ public final class DDMcpDatabaseAuthentication {
             return new Request(modelId, functionId, requestId, values, Operation.SUBMIT);
         }
 
+        private static boolean oauthParameters(@NotNull Map<String, String> values, @NotNull String key) {
+            String value = values.get(key);
+            return values.size() == 2 && values.containsKey("state") && parseRequestId(values.get("state")) != null
+                && value != null && !value.isBlank() && value.length() <= 8192 && !value.contains("\r") && !value.contains("\n");
+        }
+
         public Request {
             Objects.requireNonNull(functionId, "functionId");
             Objects.requireNonNull(requestId, "requestId");
@@ -102,6 +111,17 @@ public final class DDMcpDatabaseAuthentication {
             if (operation == Operation.DESCRIBE) {
                 if (!credentials.isEmpty() || authModel != null) {
                     throw new IllegalArgumentException("Invalid database authentication lookup");
+                }
+            } else if (operation != Operation.SUBMIT) {
+                boolean valid = switch (operation) {
+                    case START_OAUTH -> credentials.isEmpty() || oauthParameters(credentials, "redirectUri");
+                    case COMPLETE_OAUTH -> oauthParameters(credentials, "code");
+                    case CANCEL_OAUTH -> credentials.size() == 1 && credentials.containsKey("state")
+                        && parseRequestId(credentials.get("state")) != null;
+                    default -> false;
+                };
+                if (!valid || authModel != null) {
+                    throw new IllegalArgumentException("Invalid OAuth operation");
                 }
             } else {
                 if (NATIVE_AUTH_MODEL.equals(authModel)) {
@@ -140,6 +160,9 @@ public final class DDMcpDatabaseAuthentication {
             Operation operation = switch (string(fields.get("operation"))) {
                 case "DESCRIBE" -> Operation.DESCRIBE;
                 case "SUBMIT" -> Operation.SUBMIT;
+                case "START_OAUTH" -> Operation.START_OAUTH;
+                case "COMPLETE_OAUTH" -> Operation.COMPLETE_OAUTH;
+                case "CANCEL_OAUTH" -> Operation.CANCEL_OAUTH;
                 default -> throw new JsonParseException("Unknown database authentication operation");
             };
             return new Request(model, function, id, credentials, operation, readDeadline(fields.get(RPC_DEADLINE_FIELD)));
@@ -170,7 +193,7 @@ public final class DDMcpDatabaseAuthentication {
     }
 
     public enum Interaction {
-        FORM
+        FORM, REDIRECT
     }
 
     private static boolean isPropertyModel(@Nullable String modelId) {
@@ -246,11 +269,29 @@ public final class DDMcpDatabaseAuthentication {
     public record Authentication(
         @SerializedName("modelId") @NotNull String modelId,
         @SerializedName("type") @NotNull Interaction type,
-        @SerializedName("fields") @NotNull List<Field> fields
+        @SerializedName("fields") @NotNull List<Field> fields,
+        @SerializedName("provider") @Nullable String provider,
+        @SerializedName("authorizationUrl") @Nullable String authorizationUrl
     ) {
+        public Authentication(@NotNull String modelId, @NotNull Interaction type, @NotNull List<Field> fields) {
+            this(modelId, type, fields, null, null);
+        }
+
+        @NotNull
+        public static Authentication redirect(@NotNull String provider, @Nullable String url) {
+            return new Authentication("oauth", Interaction.REDIRECT, List.of(), provider, url);
+        }
+
         public Authentication {
             fields = List.copyOf(fields);
-            if (NATIVE_AUTH_MODEL.equals(modelId)) {
+            if (type == Interaction.REDIRECT) {
+                if (!"oauth".equals(modelId) || !fields.isEmpty() || provider == null || !provider.matches("[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}")
+                    || authorizationUrl != null && !validAuthorizationUrl(provider, authorizationUrl)) {
+                    throw new IllegalArgumentException("Invalid OAuth redirect");
+                }
+            } else if (provider != null || authorizationUrl != null) {
+                throw new IllegalArgumentException("Unexpected redirect parameters");
+            } else if (NATIVE_AUTH_MODEL.equals(modelId)) {
                 Native.validate(type, fields);
             } else if (!isPropertyModel(modelId) || type != Interaction.FORM || fields.isEmpty() || fields.size() > MAX_FIELDS
                 || fields.stream().map(Field::id).distinct().count() != fields.size()
@@ -261,7 +302,55 @@ public final class DDMcpDatabaseAuthentication {
             }
         }
 
+        private static boolean validAuthorizationUrl(@NotNull String provider, @NotNull String url) {
+            try {
+                var uri = URI.create(url);
+                if (url.length() > 16384 || !"https".equalsIgnoreCase(uri.getScheme()) || !provider.equalsIgnoreCase(uri.getHost())
+                    || uri.getRawUserInfo() != null || uri.getRawFragment() != null || uri.getRawQuery() == null) {
+                    return false;
+                }
+                var query = parameters(uri);
+                return "code".equals(query.get("response_type")) && "S256".equals(query.get("code_challenge_method"))
+                    && query.getOrDefault("code_challenge", "").matches("[A-Za-z0-9_-]{43}")
+                    && !query.containsKey("client_secret") && !query.containsKey("code_verifier")
+                    && query.containsKey("state") && query.containsKey("redirect_uri");
+            } catch (IllegalArgumentException ignored) {
+                return false;
+            }
+        }
+
+        @NotNull
+        private static Map<String, String> parameters(@NotNull URI uri) {
+            var values = new LinkedHashMap<String, String>();
+            for (String parameter : uri.getRawQuery().split("&")) {
+                var pair = parameter.split("=", 2);
+                String key = URLDecoder.decode(pair[0], StandardCharsets.UTF_8);
+                String value = pair.length == 2 ? URLDecoder.decode(pair[1], StandardCharsets.UTF_8) : "";
+                if (values.putIfAbsent(key, value) != null) {
+                    throw new IllegalArgumentException("Duplicate OAuth parameter");
+                }
+            }
+            return values;
+        }
+
+        public boolean matchesRedirect(@NotNull String state, @NotNull String redirectUri) {
+            if (authorizationUrl == null) {
+                return false;
+            }
+            var query = parameters(URI.create(authorizationUrl));
+            return state.equals(query.get("state")) && redirectUri.equals(query.get("redirect_uri"));
+        }
+
+        @NotNull
+        @Override
+        public String toString() {
+            return "Database authentication " + type;
+        }
+
         public boolean accepts(@NotNull Map<String, String> credentials) {
+            if (type != Interaction.FORM) {
+                return false;
+            }
             if (NATIVE_AUTH_MODEL.equals(modelId) && !Native.acceptsPassword(credentials.get(NATIVE_USER_PASSWORD))) {
                 return false;
             }
