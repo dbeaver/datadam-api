@@ -20,13 +20,13 @@ import com.dbeaver.datadam.model.iam.core.DDIamPermission.Effect;
 import org.jkiss.code.NotNull;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 public final class DDIamEvaluator implements DDIamEvaluation {
@@ -72,38 +72,31 @@ public final class DDIamEvaluator implements DDIamEvaluation {
     @Override
     @NotNull
     public Set<DDIamTarget> allowedTargets() {
-        var allowed = new HashSet<DDIamTarget>();
-        for (int i = 0; i < targets.length; i++) {
-            if (effects[i] == Effect.ALLOW) {
-                allowed.add(targets[i]);
-            }
-        }
-        return Collections.unmodifiableSet(allowed);
+        return allowed().collect(Collectors.toUnmodifiableSet());
     }
 
     @Override
     @NotNull
     public Set<DDIamLocator> allowedLocators(@NotNull String action) {
-        var locators = new HashSet<DDIamLocator>();
-        for (int i = 0; i < targets.length; i++) {
-            var target = targets[i];
-            if (effects[i] == Effect.ALLOW && action.equals(target.action())) {
-                locators.add(target.locator());
-            }
-        }
-        return Collections.unmodifiableSet(locators);
+        return allowed()
+            .filter(target -> action.equals(target.action()))
+            .map(DDIamTarget::locator)
+            .collect(Collectors.toUnmodifiableSet());
     }
 
     @Override
     @NotNull
     public Set<String> allowedActions() {
-        var actions = new HashSet<String>();
-        for (int i = 0; i < targets.length; i++) {
-            if (effects[i] == Effect.ALLOW) {
-                actions.add(targets[i].action());
-            }
-        }
-        return Collections.unmodifiableSet(actions);
+        return allowed()
+            .map(DDIamTarget::action)
+            .collect(Collectors.toUnmodifiableSet());
+    }
+
+    @NotNull
+    private Stream<DDIamTarget> allowed() {
+        return IntStream.range(0, targets.length)
+            .filter(i -> effects[i] == Effect.ALLOW)
+            .mapToObj(i -> targets[i]);
     }
 
     @NotNull
