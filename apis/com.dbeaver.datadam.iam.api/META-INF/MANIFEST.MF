@@ -1,0 +1,12 @@
+Manifest-Version: 1.0
+Bundle-ManifestVersion: 2
+Bundle-Vendor: DBeaver Corp
+Bundle-Name: Dam IAM API
+Bundle-SymbolicName: com.dbeaver.datadam.iam.api
+Bundle-Version: 0.0.19.qualifier
+Bundle-RequiredExecutionEnvironment: JavaSE-25
+Export-Package: com.dbeaver.datadam.model.iam,
+ com.dbeaver.datadam.model.iam.core
+Bundle-ActivationPolicy: lazy
+Require-Bundle: org.jkiss.utils
+Automatic-Module-Name: com.dbeaver.datadam.iam.api
